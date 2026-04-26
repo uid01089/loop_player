@@ -1,0 +1,55 @@
+
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <title>LoopPlayer mit Wavesurfer.js v7</title>
+  <style>
+    body { font-family: sans-serif; margin: 2em; }
+    #waveform { width: 100%; height: 128px; margin-bottom: 1em; border: 1px solid #ccc; }
+    #controls { margin-bottom: 1em; }
+    label { margin-right: 1em; }
+    #regionInfo { 
+      margin-top: 10px; 
+      padding: 10px; 
+      background-color: #f0f0f0; 
+      border-radius: 4px;
+      min-height: 20px;
+    }
+    .region-time { 
+      font-family: monospace; 
+      background-color: #e0e0e0; 
+      padding: 2px 6px; 
+      border-radius: 3px;
+      margin: 0 2px;
+    }
+  </style>
+</head>
+<body>
+  <h1>LoopPlayer mit Wavesurfer.js</h1>
+  <input type="file" id="audioFile" accept="audio/*">
+  <div id="waveform"></div>
+  <div id="controls">
+    <button id="playPause">Play/Pause</button>
+    <button id="addRegion">Bereich hinzufügen</button>
+    <button id="clearRegions">Bereich löschen</button>
+    <button id="jumpToStart">⏮️ Zum Anfang</button>
+    <label>
+      Geschwindigkeit:
+      <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1">
+      <span id="speedValue">1.00x</span>
+    </label>
+    <label style="margin-left:2em;">
+      Wartezeit (s):
+      <input type="number" id="waitTime" min="0" max="10" step="1" value="0" style="width:4em;">
+    </label>
+    <span id="waitCountdown" style="margin-left:1em;color:#4361ee;font-weight:bold;"></span>
+  </div>
+  <div id="regionInfo">
+    <strong>Aktueller Bereich:</strong> <span id="regionTimes">Kein Bereich ausgewählt</span>
+  </div>
+  <p>Lade eine Audiodatei, füge einen Bereich hinzu. Klicke auf den Bereich, um ihn zu loopen.</p>
+
+  <script type="module" src="./loop_player.js"></script>
+</body>
+</html>
