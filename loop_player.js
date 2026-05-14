@@ -5,6 +5,7 @@ import RegionsPlugin from 'https://unpkg.com/wavesurfer.js@7/dist/plugins/region
 class LoopPlayer {
   constructor(guiElements) {
     this.STORAGE_KEY = 'loopPlayerSelectedAudio';
+    this.REGION_STORAGE_KEY = 'loopPlayerSelectedRegion';
     this.guiElements = guiElements;
     this.wavesurfer = new WaveSurfer({
       container: '#waveform',
@@ -14,6 +15,8 @@ class LoopPlayer {
     this.regions = this.wavesurfer.registerPlugin(RegionsPlugin.create());
 
     this.currentRegion = null;
+    this.currentAudioName = null;
+    this.pendingRegionRestore = null;
     this.isLooping = false;
     this.waitTimeout = null;
     this.waitInterval = null;
@@ -35,6 +38,7 @@ class LoopPlayer {
 
     // Register Wavesurfer events
     this.wavesurfer.on('timeupdate', this._onTimeUpdate.bind(this));
+    this.wavesurfer.on('ready', this._onAudioReady.bind(this));
     this.wavesurfer.on('play', this._onPlay.bind(this));
     this.wavesurfer.on('finish', this._onFinish.bind(this));
     this.wavesurfer.on('pause', this._onPause.bind(this));
@@ -52,6 +56,8 @@ class LoopPlayer {
   _onAudioFileSelected(e) {
     const file = e.target.files[0];
     if (file) {
+      this.currentAudioName = file.name;
+      this.pendingRegionRestore = this._getStoredRegionForFile(file.name);
       this._loadAudioFile(file);
       this._saveAudioToStorage(file);
       this._setLoadedFileName(file.name);
@@ -67,17 +73,17 @@ class LoopPlayer {
   }
 
   _loadAudioFile(file) {
+    this.regions.clearRegions();
+    this.currentRegion = null;
+    this.updateRegionInfo();
+
     const url = URL.createObjectURL(file);
     console.log('Loading audio file...');
     this.wavesurfer.load(url);
 
-    // Clear regions when new file is loaded
-    setTimeout(() => {
-      this.regions.clearRegions();
-      this.currentRegion = null;
-      this.updateRegionInfo();
+    this.wavesurfer.once('ready', () => {
       URL.revokeObjectURL(url);
-    }, 100);
+    });
   }
 
   _saveAudioToStorage(file) {
@@ -118,19 +124,114 @@ class LoopPlayer {
         return;
       }
 
+      this.currentAudioName = saved.name || null;
+      this.pendingRegionRestore = this._getStoredRegionForFile(this.currentAudioName);
+      this.regions.clearRegions();
+      this.currentRegion = null;
+      this.updateRegionInfo();
+
       console.log(`Loading saved audio file from localStorage: ${saved.name || 'unknown'}`);
       this.wavesurfer.load(saved.dataUrl);
       this._setLoadedFileName(saved.name || 'Unbenannte Datei (localStorage)');
-
-      // Clear stale regions when restoring audio
-      setTimeout(() => {
-        this.regions.clearRegions();
-        this.currentRegion = null;
-        this.updateRegionInfo();
-      }, 100);
     } catch (error) {
       console.warn('Saved audio file in localStorage is invalid and will be ignored.', error);
     }
+  }
+
+  _getStoredRegionForFile(fileName) {
+    if (!fileName) {
+      return null;
+    }
+
+    const raw = localStorage.getItem(this.REGION_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    try {
+      const savedRegion = JSON.parse(raw);
+      if (
+        !savedRegion ||
+        savedRegion.fileName !== fileName ||
+        typeof savedRegion.start !== 'number' ||
+        typeof savedRegion.end !== 'number'
+      ) {
+        return null;
+      }
+
+      return {
+        start: savedRegion.start,
+        end: savedRegion.end
+      };
+    } catch (error) {
+      console.warn('Could not parse saved region from localStorage.', error);
+      return null;
+    }
+  }
+
+  _saveRegionToStorage(region) {
+    if (!region || !this.currentAudioName) {
+      return;
+    }
+
+    try {
+      const payload = {
+        fileName: this.currentAudioName,
+        start: region.start,
+        end: region.end
+      };
+      localStorage.setItem(this.REGION_STORAGE_KEY, JSON.stringify(payload));
+    } catch (error) {
+      console.warn('Could not persist selected region in localStorage.', error);
+    }
+  }
+
+  _clearStoredRegionForCurrentAudio() {
+    const raw = localStorage.getItem(this.REGION_STORAGE_KEY);
+    if (!raw) {
+      return;
+    }
+
+    try {
+      const savedRegion = JSON.parse(raw);
+      if (savedRegion && savedRegion.fileName === this.currentAudioName) {
+        localStorage.removeItem(this.REGION_STORAGE_KEY);
+      }
+    } catch (error) {
+      console.warn('Could not clear saved region from localStorage.', error);
+    }
+  }
+
+  _onAudioReady() {
+    if (!this.pendingRegionRestore) {
+      return;
+    }
+
+    const duration = this.wavesurfer.getDuration();
+    if (!duration || duration <= 0) {
+      this.pendingRegionRestore = null;
+      return;
+    }
+
+    const start = Math.max(0, Math.min(this.pendingRegionRestore.start, duration));
+    const end = Math.max(0, Math.min(this.pendingRegionRestore.end, duration));
+
+    if (end <= start) {
+      this.pendingRegionRestore = null;
+      return;
+    }
+
+    const region = this.regions.addRegion({
+      start,
+      end,
+      color: 'rgba(67,97,238,0.3)',
+      drag: true,
+      resize: true
+    });
+
+    this.currentRegion = region;
+    this.updateRegionInfo();
+    this.pendingRegionRestore = null;
   }
 
   _onKeyDown(e) {
@@ -209,7 +310,9 @@ class LoopPlayer {
     this._clearWaitTimers();
     this.regions.clearRegions();
     this.currentRegion = null;
+    this.pendingRegionRestore = null;
     this.isLooping = false;
+    this._clearStoredRegionForCurrentAudio();
     this.updateRegionInfo();
   }
 
@@ -250,17 +353,20 @@ class LoopPlayer {
 
   _onRegionCreated(region) {
     this.currentRegion = region;
+    this._saveRegionToStorage(region);
     this.updateRegionInfo();
   }
 
   _onRegionUpdated(region) {
     this.currentRegion = region;
+    this._saveRegionToStorage(region);
     this.updateRegionInfo();
   }
 
   _onRegionClicked(region, e) {
     e.stopPropagation();
     this.currentRegion = region;
+    this._saveRegionToStorage(region);
     this.updateRegionInfo();
     this._playRegion(region);
   }
