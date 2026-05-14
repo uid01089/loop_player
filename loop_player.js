@@ -6,6 +6,7 @@ class LoopPlayer {
   constructor(guiElements) {
     this.STORAGE_KEY = 'loopPlayerSelectedAudio';
     this.REGION_STORAGE_KEY = 'loopPlayerSelectedRegion';
+    this.PLAYBACK_SETTINGS_STORAGE_KEY = 'loopPlayerPlaybackSettings';
     this.guiElements = guiElements;
     this.wavesurfer = new WaveSurfer({
       container: '#waveform',
@@ -17,6 +18,7 @@ class LoopPlayer {
     this.currentRegion = null;
     this.currentAudioName = null;
     this.pendingRegionRestore = null;
+    this.hasLoadedAudio = false;
     this.isLooping = false;
     this.waitTimeout = null;
     this.waitInterval = null;
@@ -33,6 +35,8 @@ class LoopPlayer {
     this.guiElements.addRegion.addEventListener('click', this._onAddRegion.bind(this));
     this.guiElements.clearRegions.addEventListener('click', this._onClearRegions.bind(this));
     this.guiElements.speed.addEventListener('input', this._onSpeedChange.bind(this));
+    this.guiElements.waitTime.addEventListener('change', this._onWaitTimeChange.bind(this));
+    this.guiElements.waitTime.addEventListener('input', this._onWaitTimeChange.bind(this));
 
     window.addEventListener('keydown', this._onKeyDown.bind(this));
 
@@ -56,6 +60,7 @@ class LoopPlayer {
   _onAudioFileSelected(e) {
     const file = e.target.files[0];
     if (file) {
+      this.hasLoadedAudio = false;
       this.currentAudioName = file.name;
       this.pendingRegionRestore = this._getStoredRegionForFile(file.name);
       this._loadAudioFile(file);
@@ -125,6 +130,7 @@ class LoopPlayer {
       }
 
       this.currentAudioName = saved.name || null;
+      this.hasLoadedAudio = false;
       this.pendingRegionRestore = this._getStoredRegionForFile(this.currentAudioName);
       this.regions.clearRegions();
       this.currentRegion = null;
@@ -203,6 +209,9 @@ class LoopPlayer {
   }
 
   _onAudioReady() {
+    this.hasLoadedAudio = true;
+    this._restorePlaybackSettingsForCurrentAudio();
+
     if (!this.pendingRegionRestore) {
       return;
     }
@@ -320,6 +329,67 @@ class LoopPlayer {
     const rate = parseFloat(e.target.value);
     this.wavesurfer.setPlaybackRate(rate);
     this.guiElements.speedValue.textContent = `${rate.toFixed(2)}x`;
+    this._savePlaybackSettingsToStorage();
+  }
+
+  _onWaitTimeChange() {
+    this._savePlaybackSettingsToStorage();
+  }
+
+  _savePlaybackSettingsToStorage() {
+    if (!this.hasLoadedAudio || !this.currentAudioName) {
+      return;
+    }
+
+    const speed = parseFloat(this.guiElements.speed.value);
+    const waitTime = parseFloat(this.guiElements.waitTime.value);
+    if (Number.isNaN(speed) || Number.isNaN(waitTime)) {
+      return;
+    }
+
+    try {
+      const payload = {
+        fileName: this.currentAudioName,
+        speed,
+        waitTime
+      };
+      localStorage.setItem(this.PLAYBACK_SETTINGS_STORAGE_KEY, JSON.stringify(payload));
+    } catch (error) {
+      console.warn('Could not persist playback settings in localStorage.', error);
+    }
+  }
+
+  _restorePlaybackSettingsForCurrentAudio() {
+    if (!this.currentAudioName) {
+      return;
+    }
+
+    const raw = localStorage.getItem(this.PLAYBACK_SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return;
+    }
+
+    try {
+      const savedSettings = JSON.parse(raw);
+      if (
+        !savedSettings ||
+        savedSettings.fileName !== this.currentAudioName ||
+        typeof savedSettings.speed !== 'number' ||
+        typeof savedSettings.waitTime !== 'number'
+      ) {
+        return;
+      }
+
+      const clampedSpeed = Math.min(2, Math.max(0.5, savedSettings.speed));
+      const clampedWaitTime = Math.min(10, Math.max(0, savedSettings.waitTime));
+
+      this.guiElements.speed.value = clampedSpeed.toString();
+      this.wavesurfer.setPlaybackRate(clampedSpeed);
+      this.guiElements.speedValue.textContent = `${clampedSpeed.toFixed(2)}x`;
+      this.guiElements.waitTime.value = clampedWaitTime.toString();
+    } catch (error) {
+      console.warn('Could not restore playback settings from localStorage.', error);
+    }
   }
 
   _onTimeUpdate() {
