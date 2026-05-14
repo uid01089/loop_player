@@ -1,245 +1,382 @@
 import WaveSurfer from 'https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.esm.js';
 import RegionsPlugin from 'https://unpkg.com/wavesurfer.js@7/dist/plugins/regions.esm.js';
 
-// Initialize Wavesurfer
-const wavesurfer = new WaveSurfer({
-  container: '#waveform',
-  waveColor: '#a0c4ff',
-  progressColor: '#4361ee'
-});
 
-// Initialize Regions plugin (without drag selection)
-const regions = wavesurfer.registerPlugin(RegionsPlugin.create());
+class LoopPlayer {
+  constructor(guiElements) {
+    this.STORAGE_KEY = 'loopPlayerSelectedAudio';
+    this.guiElements = guiElements;
+    this.wavesurfer = new WaveSurfer({
+      container: '#waveform',
+      waveColor: '#a0c4ff',
+      progressColor: '#4361ee'
+    });
+    this.regions = this.wavesurfer.registerPlugin(RegionsPlugin.create());
 
-let currentRegion = null;
-let isLooping = false;
-const regionInfoElement = document.getElementById('regionTimes');
+    this.currentRegion = null;
+    this.isLooping = false;
+    this.waitTimeout = null;
+    this.waitInterval = null;
 
-// Load audio file
-document.getElementById('audioFile').addEventListener('change', function(e) {
-  const file = e.target.files[0];
-  if (file) {
+    this._init();
+  }
+
+  _init() {
+    // Register event listeners for GUI elements
+    this.guiElements.audioFile.addEventListener('change', this._onAudioFileSelected.bind(this));
+
+    this.guiElements.playPause.addEventListener('click', this._onPlayPause.bind(this));
+    this.guiElements.jumpToStart.addEventListener('click', this._onJumpToStart.bind(this));
+    this.guiElements.addRegion.addEventListener('click', this._onAddRegion.bind(this));
+    this.guiElements.clearRegions.addEventListener('click', this._onClearRegions.bind(this));
+    this.guiElements.speed.addEventListener('input', this._onSpeedChange.bind(this));
+
+    window.addEventListener('keydown', this._onKeyDown.bind(this));
+
+    // Register Wavesurfer events
+    this.wavesurfer.on('timeupdate', this._onTimeUpdate.bind(this));
+    this.wavesurfer.on('play', this._onPlay.bind(this));
+    this.wavesurfer.on('finish', this._onFinish.bind(this));
+    this.wavesurfer.on('pause', this._onPause.bind(this));
+    this.regions.on('region-created', this._onRegionCreated.bind(this));
+    this.regions.on('region-updated', this._onRegionUpdated.bind(this));
+    this.regions.on('region-clicked', this._onRegionClicked.bind(this));
+
+    this._updatePlayPauseButton(false);
+
+    this._loadAudioFromStorage();
+
+    console.log('LoopPlayer ready - load an audio file, add a region, then click the region to play');
+  }
+
+  _onAudioFileSelected(e) {
+    const file = e.target.files[0];
+    if (file) {
+      this._loadAudioFile(file);
+      this._saveAudioToStorage(file);
+      this._setLoadedFileName(file.name);
+    }
+  }
+
+  _setLoadedFileName(fileName) {
+    if (!this.guiElements.loadedFileName) {
+      return;
+    }
+
+    this.guiElements.loadedFileName.textContent = fileName || 'Keine Datei geladen';
+  }
+
+  _loadAudioFile(file) {
     const url = URL.createObjectURL(file);
     console.log('Loading audio file...');
-    wavesurfer.load(url);
+    this.wavesurfer.load(url);
+
     // Clear regions when new file is loaded
     setTimeout(() => {
-      regions.clearRegions();
-      currentRegion = null;
-      updateRegionInfo();
+      this.regions.clearRegions();
+      this.currentRegion = null;
+      this.updateRegionInfo();
+      URL.revokeObjectURL(url);
     }, 100);
   }
-});
-// Key binding: Cursor-Links (ArrowLeft) -> jumpToStart
-window.addEventListener('keydown', function(e) {
-  if (e.code === 'ArrowLeft' && !e.repeat) {
-    const btn = document.getElementById('jumpToStart');
-    if (btn) btn.click();
-    e.preventDefault();
-  }
-});
-// Key binding: Cursor-Rechts (ArrowRight) -> playPause
-window.addEventListener('keydown', function(e) {
-  if (e.code === 'ArrowRight' && !e.repeat) {
-    const btn = document.getElementById('playPause');
-    if (btn) btn.click();
-    e.preventDefault();
-  }
-});
-// Play/Pause
-let waitTimeout = null;
-let waitInterval = null;
-document.getElementById('playPause').addEventListener('click', function() {
-  console.log('Play/Pause clicked');
-  const waitInput = document.getElementById('waitTime');
-  const waitCountdown = document.getElementById('waitCountdown');
-  const waitSeconds = parseFloat(waitInput.value) || 0;
-  // Wenn gerade läuft: sofort pausieren
-  if (wavesurfer.isPlaying()) {
-    if (waitTimeout) { clearTimeout(waitTimeout); waitTimeout = null; }
-    if (waitInterval) { clearInterval(waitInterval); waitInterval = null; waitCountdown.textContent = ''; }
-    wavesurfer.pause();
-    return;
-  }
-  // Wenn Wartezeit > 0, dann Countdown anzeigen und erst nach Ablauf starten (immer, egal ob Region oder nicht)
-  if (waitSeconds > 0) {
-    let remaining = Math.round(waitSeconds);
-    waitCountdown.textContent = `Warte: ${remaining}s`;
-    waitInterval = setInterval(() => {
-      remaining -= 1;
-      if (remaining <= 0) {
-        waitCountdown.textContent = '';
-        clearInterval(waitInterval);
-        waitInterval = null;
-      } else {
-        waitCountdown.textContent = `Warte: ${remaining}s`;
+
+  _saveAudioToStorage(file) {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      try {
+        const payload = {
+          name: file.name,
+          type: file.type || 'audio/*',
+          dataUrl: reader.result
+        };
+        localStorage.setItem(this.STORAGE_KEY, JSON.stringify(payload));
+      } catch (error) {
+        console.warn('Could not persist selected audio file in localStorage:', error);
       }
-    }, 1000);
-    waitTimeout = setTimeout(() => {
-      waitCountdown.textContent = '';
-      if (waitInterval) { clearInterval(waitInterval); waitInterval = null; }
-      // Playback immer erst nach Wartezeit, egal ob Region oder nicht
-      if (currentRegion) {
-        const pos = wavesurfer.getCurrentTime();
-        if (pos >= currentRegion.start && pos < currentRegion.end) {
-          wavesurfer.play();
-          isLooping = true;
-        } else {
-          playRegion(currentRegion);
-        }
-      } else {
-        wavesurfer.play();
+    };
+
+    reader.onerror = () => {
+      console.warn('Could not read selected audio file for persistence.');
+    };
+
+    reader.readAsDataURL(file);
+  }
+
+  _loadAudioFromStorage() {
+    const raw = localStorage.getItem(this.STORAGE_KEY);
+    console.log('Checking for previously selected audio file in localStorage...');
+    if (!raw) {
+      console.log('No previously selected audio file found in localStorage.');
+      return;
+    }
+
+    try {
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved.dataUrl !== 'string' || !saved.dataUrl.startsWith('data:audio')) {
+        console.log('Saved audio file in localStorage is invalid.');
+        return;
       }
-      waitTimeout = null;
-    }, Math.round(waitSeconds) * 1000);
-    return;
-  }
-  // Keine Wartezeit: sofort abspielen wie bisher
-  if (currentRegion) {
-    const pos = wavesurfer.getCurrentTime();
-    if (pos >= currentRegion.start && pos < currentRegion.end) {
-      wavesurfer.play();
-      isLooping = true;
-    } else {
-      playRegion(currentRegion);
-    }
-  } else {
-    wavesurfer.play();
-  }
-});
-// Jump to start button
-document.getElementById('jumpToStart').addEventListener('click', function() {
-  if (currentRegion) {
-    // Mit Region: Zum Anfang der Region springen
-    wavesurfer.setTime(currentRegion.start);
-    // Optional: Wenn gerade abgespielt wird, direkt weiterspielen
-    if (wavesurfer.isPlaying()) {
-      playRegion(currentRegion);
-    }
-  } else {
-    // Ohne Region: Zurück auf Position 0
-    wavesurfer.setTime(0);
-    if (wavesurfer.isPlaying()) {
-      wavesurfer.play();
+
+      console.log(`Loading saved audio file from localStorage: ${saved.name || 'unknown'}`);
+      this.wavesurfer.load(saved.dataUrl);
+      this._setLoadedFileName(saved.name || 'Unbenannte Datei (localStorage)');
+
+      // Clear stale regions when restoring audio
+      setTimeout(() => {
+        this.regions.clearRegions();
+        this.currentRegion = null;
+        this.updateRegionInfo();
+      }, 100);
+    } catch (error) {
+      console.warn('Saved audio file in localStorage is invalid and will be ignored.', error);
     }
   }
-});
-// Add region button - creates region around current playback position (no auto-play)
-document.getElementById('addRegion').addEventListener('click', function() {
-  if (wavesurfer.getDuration() > 0) {
-    // Remove previous region if exists
-    if (currentRegion) {
-      currentRegion.remove();
+
+  _onKeyDown(e) {
+    if (e.code === 'ArrowLeft' && !e.repeat) {
+      this.guiElements.jumpToStart.click();
+      e.preventDefault();
+      return;
     }
-    const duration = wavesurfer.getDuration();
-    const currentTime = wavesurfer.getCurrentTime();
+
+    if (e.code === 'ArrowRight' && !e.repeat) {
+      this.guiElements.playPause.click();
+      e.preventDefault();
+    }
+  }
+
+  _onPlayPause() {
+    const waitSeconds = parseFloat(this.guiElements.waitTime.value) || 0;
+
+    if (this.wavesurfer.isPlaying()) {
+      this._clearWaitTimers();
+      this.wavesurfer.pause();
+      return;
+    }
+
+    if (waitSeconds > 0) {
+      this._startWaitCountdown(waitSeconds);
+      return;
+    }
+
+    this._startPlaybackRespectingRegion();
+  }
+
+  _onJumpToStart() {
+    if (this.currentRegion) {
+      this.wavesurfer.setTime(this.currentRegion.start);
+      if (this.wavesurfer.isPlaying()) {
+        this._playRegion(this.currentRegion);
+      }
+      return;
+    }
+
+    this.wavesurfer.setTime(0);
+    if (this.wavesurfer.isPlaying()) {
+      this.wavesurfer.play();
+    }
+  }
+
+  _onAddRegion() {
+    if (this.wavesurfer.getDuration() <= 0) {
+      alert('Bitte lade zuerst eine Audiodatei');
+      return;
+    }
+
+    if (this.currentRegion) {
+      this.currentRegion.remove();
+    }
+
+    const duration = this.wavesurfer.getDuration();
+    const currentTime = this.wavesurfer.getCurrentTime();
     const regionStart = Math.max(0, currentTime - 1);
     const regionEnd = Math.min(duration, currentTime + 2);
-    const region = regions.addRegion({
+
+    const region = this.regions.addRegion({
       start: regionStart,
       end: regionEnd,
       color: 'rgba(67,97,238,0.3)',
       drag: true,
       resize: true
     });
-    console.log('Region added:', region);
-    currentRegion = region;
-    // DON'T auto-play - just update the info
-    updateRegionInfo();
-    console.log('Region created - click on it to play');
-  } else {
-    alert('Bitte lade zuerst eine Audiodatei');
+
+    this.currentRegion = region;
+    this.updateRegionInfo();
   }
-});
-// Clear all regions
-document.getElementById('clearRegions').addEventListener('click', function() {
-  console.log('Clearing all regions...');
-  regions.clearRegions();
-  currentRegion = null;
-  isLooping = false;
-  updateRegionInfo();
-});
-// Speed control
-const speedInput = document.getElementById('speed');
-const speedValue = document.getElementById('speedValue');
-speedInput.addEventListener('input', function() {
-  const rate = parseFloat(this.value);
-  wavesurfer.setPlaybackRate(rate);
-  speedValue.textContent = rate.toFixed(2) + 'x';
-  console.log('Speed set to:', rate);
-});
-// Function to play a specific region
-function playRegion(region) {
-  if (region) {
-    console.log('Playing region:', region.start, 'to', region.end);
-    wavesurfer.play(region.start, region.end);
-    isLooping = true;
+
+  _onClearRegions() {
+    this._clearWaitTimers();
+    this.regions.clearRegions();
+    this.currentRegion = null;
+    this.isLooping = false;
+    this.updateRegionInfo();
   }
-}
-// Function to format time in MM:SS.mmm format
-function formatTime(seconds) {
-  const minutes = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  const ms = Math.floor((seconds % 1) * 1000);
-  return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
-}
-// Function to update region info display
-function updateRegionInfo() {
-  if (currentRegion) {
-    const startFormatted = formatTime(currentRegion.start);
-    const endFormatted = formatTime(currentRegion.end);
-    regionInfoElement.innerHTML = 
-      `Start: <span class="region-time">${startFormatted}</span> | ` +
-      `Ende: <span class="region-time">${endFormatted}</span> | ` +
-      `Dauer: <span class="region-time">${formatTime(currentRegion.end - currentRegion.start)}</span>`;
-  } else {
-    regionInfoElement.textContent = 'Kein Bereich ausgewählt';
+
+  _onSpeedChange(e) {
+    const rate = parseFloat(e.target.value);
+    this.wavesurfer.setPlaybackRate(rate);
+    this.guiElements.speedValue.textContent = `${rate.toFixed(2)}x`;
   }
-}
-// Region events
-regions.on('region-created', function(region) {
-  console.log('Region created:', region);
-  currentRegion = region;
-  updateRegionInfo();
-  // No auto-play here
-});
-// Handle region updates (resize/move)
-regions.on('region-updated', function(region) {
-  console.log('Region updated:', region);
-  currentRegion = region;
-  updateRegionInfo();
-  // No auto-play here
-});
-// Handle region clicks - THIS is where playback starts
-regions.on('region-clicked', function(region, e) {
-  console.log('Region clicked:', region);
-  e.stopPropagation();
-  currentRegion = region;
-  updateRegionInfo();
-  playRegion(region); // Only play when clicked
-});
-// Loop logic - check time during playback
-wavesurfer.on('timeupdate', function() {
-  if (currentRegion && isLooping && wavesurfer.isPlaying()) {
-    const currentTime = wavesurfer.getCurrentTime();
-    // If we've reached or passed the end of the region, loop back
-    if (currentTime >= currentRegion.end) {
-      console.log('Looping back to start of region');
-      playRegion(currentRegion);
+
+  _onTimeUpdate() {
+    if (!this.currentRegion || !this.isLooping || !this.wavesurfer.isPlaying()) {
+      return;
+    }
+
+    const currentTime = this.wavesurfer.getCurrentTime();
+    if (currentTime >= this.currentRegion.end) {
+      this._playRegion(this.currentRegion);
     }
   }
-});
-// Handle when audio naturally finishes
-wavesurfer.on('finish', function() {
-  console.log('Audio finished');
-  if (currentRegion && isLooping) {
-    // Continue looping the region
-    playRegion(currentRegion);
+
+  _onFinish() {
+    if (this.currentRegion && this.isLooping) {
+      this._playRegion(this.currentRegion);
+      return;
+    }
+
+    this._updatePlayPauseButton(false);
   }
-});
-// Stop looping when manually paused
-wavesurfer.on('pause', function() {
-  console.log('Playback paused');
-  isLooping = false;
-});
-console.log('LoopPlayer ready - load an audio file, add a region, then click the region to play');
+
+  _onPlay() {
+    this._updatePlayPauseButton(true);
+  }
+
+  _onPause() {
+    this.isLooping = false;
+    this._updatePlayPauseButton(false);
+  }
+
+  _onRegionCreated(region) {
+    this.currentRegion = region;
+    this.updateRegionInfo();
+  }
+
+  _onRegionUpdated(region) {
+    this.currentRegion = region;
+    this.updateRegionInfo();
+  }
+
+  _onRegionClicked(region, e) {
+    e.stopPropagation();
+    this.currentRegion = region;
+    this.updateRegionInfo();
+    this._playRegion(region);
+  }
+
+  _clearWaitTimers() {
+    if (this.waitTimeout) {
+      clearTimeout(this.waitTimeout);
+      this.waitTimeout = null;
+    }
+
+    if (this.waitInterval) {
+      clearInterval(this.waitInterval);
+      this.waitInterval = null;
+    }
+
+    this.guiElements.waitCountdown.textContent = '';
+  }
+
+  _startWaitCountdown(waitSeconds) {
+    this._clearWaitTimers();
+
+    let remaining = Math.round(waitSeconds);
+    this.guiElements.waitCountdown.textContent = `Warte: ${remaining}s`;
+
+    this.waitInterval = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        this.guiElements.waitCountdown.textContent = '';
+        clearInterval(this.waitInterval);
+        this.waitInterval = null;
+      } else {
+        this.guiElements.waitCountdown.textContent = `Warte: ${remaining}s`;
+      }
+    }, 1000);
+
+    this.waitTimeout = setTimeout(() => {
+      this._clearWaitTimers();
+      this._startPlaybackRespectingRegion();
+    }, Math.round(waitSeconds) * 1000);
+  }
+
+  _startPlaybackRespectingRegion() {
+    if (!this.currentRegion) {
+      this.wavesurfer.play();
+      return;
+    }
+
+    const pos = this.wavesurfer.getCurrentTime();
+    if (pos >= this.currentRegion.start && pos < this.currentRegion.end) {
+      this.wavesurfer.play();
+      this.isLooping = true;
+      return;
+    }
+
+    this._playRegion(this.currentRegion);
+  }
+
+  _playRegion(region) {
+    if (!region) {
+      return;
+    }
+
+    this.wavesurfer.play(region.start, region.end);
+    this.isLooping = true;
+  }
+
+  _updatePlayPauseButton(isPlaying) {
+    const icon = this.guiElements.playPause.querySelector('i');
+    const label = this.guiElements.playPause.querySelector('span');
+
+    if (icon) {
+      icon.className = isPlaying ? 'bi bi-pause-circle-fill' : 'bi bi-play-circle-fill';
+    }
+
+    if (label) {
+      label.textContent = isPlaying ? 'Pause' : 'Play';
+    }
+  }
+
+  formatTime(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    const ms = Math.floor((seconds % 1) * 1000);
+    return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
+  }
+
+  updateRegionInfo() {
+    if (!this.currentRegion) {
+      this.guiElements.regionInfo.textContent = 'Kein Bereich ausgewählt';
+      return;
+    }
+
+    const startFormatted = this.formatTime(this.currentRegion.start);
+    const endFormatted = this.formatTime(this.currentRegion.end);
+    this.guiElements.regionInfo.innerHTML =
+      `Start: <span class="region-time">${startFormatted}</span> | ` +
+      `Ende: <span class="region-time">${endFormatted}</span> | ` +
+      `Dauer: <span class="region-time">${this.formatTime(this.currentRegion.end - this.currentRegion.start)}</span>`;
+  }
+
+
+
+}
+
+const guiElements = {
+  audioFile: document.getElementById('audioFile'),
+  loadedFileName: document.getElementById('loadedFileName'),
+  playPause: document.getElementById('playPause'),
+  jumpToStart: document.getElementById('jumpToStart'),
+  addRegion: document.getElementById('addRegion'),
+  clearRegions: document.getElementById('clearRegions'),
+  speed: document.getElementById('speed'),
+  speedValue: document.getElementById('speedValue'),
+  waitTime: document.getElementById('waitTime'),
+  waitCountdown: document.getElementById('waitCountdown'),
+  regionInfo: document.getElementById('regionTimes')
+};
+
+new LoopPlayer(guiElements);
