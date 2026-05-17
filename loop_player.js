@@ -35,6 +35,8 @@ class LoopPlayer {
     this.guiElements.addRegion.addEventListener('click', this._onAddRegion.bind(this));
     this.guiElements.clearRegions.addEventListener('click', this._onClearRegions.bind(this));
     this.guiElements.speed.addEventListener('input', this._onSpeedChange.bind(this));
+    this.guiElements.speedInput.addEventListener('input', this._onSpeedInputChange.bind(this));
+    this.guiElements.speedInput.addEventListener('change', this._onSpeedInputCommit.bind(this));
     this.guiElements.waitTime.addEventListener('change', this._onWaitTimeChange.bind(this));
     this.guiElements.waitTime.addEventListener('input', this._onWaitTimeChange.bind(this));
 
@@ -327,9 +329,51 @@ class LoopPlayer {
 
   _onSpeedChange(e) {
     const rate = parseFloat(e.target.value);
-    this.wavesurfer.setPlaybackRate(rate);
-    this.guiElements.speedValue.textContent = `${rate.toFixed(2)}x`;
-    this._savePlaybackSettingsToStorage();
+    this._applySpeed(rate, { syncSlider: false, syncInput: true, persist: true, formatInput: true });
+  }
+
+  _onSpeedInputChange(e) {
+    const rate = parseFloat(e.target.value);
+    if (Number.isNaN(rate)) {
+      return;
+    }
+
+    this._applySpeed(rate, { syncSlider: true, syncInput: false, persist: true, formatInput: false });
+  }
+
+  _onSpeedInputCommit(e) {
+    const rate = parseFloat(e.target.value);
+    if (Number.isNaN(rate)) {
+      const sliderRate = parseFloat(this.guiElements.speed.value);
+      this.guiElements.speedInput.value = sliderRate.toFixed(2);
+      return;
+    }
+
+    this._applySpeed(rate, { syncSlider: true, syncInput: true, persist: true, formatInput: true });
+  }
+
+  _applySpeed(rate, { syncSlider = true, syncInput = true, persist = false, formatInput = false } = {}) {
+    if (Number.isNaN(rate)) {
+      return;
+    }
+
+    const clampedRate = Math.min(2, Math.max(0.5, rate));
+
+    this.wavesurfer.setPlaybackRate(clampedRate);
+
+    if (syncSlider) {
+      this.guiElements.speed.value = clampedRate.toString();
+    }
+
+    if (syncInput) {
+      this.guiElements.speedInput.value = formatInput ? clampedRate.toFixed(2) : clampedRate.toString();
+    }
+
+    this.guiElements.speedValue.textContent = `${clampedRate.toFixed(2)}x`;
+
+    if (persist) {
+      this._savePlaybackSettingsToStorage();
+    }
   }
 
   _onWaitTimeChange() {
@@ -383,9 +427,7 @@ class LoopPlayer {
       const clampedSpeed = Math.min(2, Math.max(0.5, savedSettings.speed));
       const clampedWaitTime = Math.min(10, Math.max(0, savedSettings.waitTime));
 
-      this.guiElements.speed.value = clampedSpeed.toString();
-      this.wavesurfer.setPlaybackRate(clampedSpeed);
-      this.guiElements.speedValue.textContent = `${clampedSpeed.toFixed(2)}x`;
+      this._applySpeed(clampedSpeed, { syncSlider: true, syncInput: true, persist: false, formatInput: true });
       this.guiElements.waitTime.value = clampedWaitTime.toString();
     } catch (error) {
       console.warn('Could not restore playback settings from localStorage.', error);
@@ -549,10 +591,15 @@ const guiElements = {
   addRegion: document.getElementById('addRegion'),
   clearRegions: document.getElementById('clearRegions'),
   speed: document.getElementById('speed'),
+  speedInput: document.getElementById('speedInput'),
   speedValue: document.getElementById('speedValue'),
   waitTime: document.getElementById('waitTime'),
   waitCountdown: document.getElementById('waitCountdown'),
   regionInfo: document.getElementById('regionTimes')
 };
+
+if (guiElements.speed && guiElements.speedInput) {
+  guiElements.speedInput.value = Number.parseFloat(guiElements.speed.value).toFixed(2);
+}
 
 new LoopPlayer(guiElements);
