@@ -11,8 +11,10 @@ export class RegionsManager {
   }
 
   clearRegions() {
-    this.regions.clearRegions();
-    this.regionToPlay = null;
+    if (this.regionToPlay) {
+      this.regionToPlay.remove();
+      this.regionToPlay = null;
+    }
     this.updateRegionInfo();
   }
 
