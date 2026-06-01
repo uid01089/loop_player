@@ -75,10 +75,12 @@ export class DataModel {
         this.data.PlayRegion = null;
     }
 
-    addMarker(time, label) {
-        this.data.Markers.push({ Time: time, Label: label });
+    setMarkers(markers) {
+        this.data.Markers = [...markers];
+        console.log('Markers set in DataModel:', this.data.Markers);
     }
     getMarkers() {
+        console.log('Retrieving markers from DataModel:', this.data);
         return this.data.Markers;
     }
 
@@ -94,5 +96,13 @@ export class DataModel {
     }
     getWaitTime() {
         return this.data.WaitTime;
+    }
+
+    clearAllMarkers() {
+        this.data.Markers = [];
+    }
+
+    clearAllRegions() {
+        this.data.PlayRegion = null;
     }
 };

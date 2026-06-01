@@ -18,8 +18,11 @@ const guiElements = {
   speedValue: document.getElementById('speedValue'),
   waitTime: document.getElementById('waitTime'),
   waitCountdown: document.getElementById('waitCountdown'),
-  regionInfo: document.getElementById('regionTimes')
+  regionInfo: document.getElementById('regionTimes'),
+  addMarker: document.getElementById('addMarker')
 };
+
+console.log('GUI Elements:', guiElements);
 
 if (guiElements.speed && guiElements.speedInput) {
   guiElements.speedInput.value = Number.parseFloat(guiElements.speed.value).toFixed(2);

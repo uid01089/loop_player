@@ -22,11 +22,13 @@ export class LoopPlayer {
 
     _init() {
         // Register event listeners for GUI elements
+        console.log(this.guiElements);
         this.guiElements.audioFile.addEventListener('change', this._onAudioFileSelected.bind(this));
 
         this.guiElements.playPause.addEventListener('click', this._onPlayPause.bind(this));
         this.guiElements.jumpToStart.addEventListener('click', this._onJumpToStart.bind(this));
         this.guiElements.addRegion.addEventListener('click', this._onAddRegion.bind(this));
+        this.guiElements.addMarker.addEventListener('click', this._onAddMarker.bind(this));
         this.guiElements.speed.addEventListener('input', this._onSpeedChange.bind(this));
         this.guiElements.speedInput.addEventListener('input', this._onSpeedInputChange.bind(this));
         this.guiElements.speedInput.addEventListener('change', this._onSpeedInputCommit.bind(this));
@@ -71,6 +73,10 @@ export class LoopPlayer {
     
             this.guiElements.loadedFileName.textContent = file.name || 'Keine Datei geladen';
 
+            // Clear existing regions and markers when a new file is loaded
+            this.regionsManager.clearAllRegions();
+            this.regionsManager.clearAllMarkers();
+
 
         }
     }
@@ -96,6 +102,17 @@ export class LoopPlayer {
             this.regionToPlay = this.context.getRegionsManager().createOrUsePlayRegion(start, end);
             console.log('Restored play region from data model:', this.regionToPlay);
         }
+
+        // Restore markers
+        const markers = this.dataModel.getMarkers();
+        if (markers && Array.isArray(markers)) {
+            markers.forEach(marker => {
+                if (marker.Time >= 0 && marker.Time <= this.wavesurfer.getDuration()) {
+                    this.context.getRegionsManager().addMarkerAtCurrentPosition(marker.Label, marker.Time);
+                }
+            });
+            console.log('Restored markers from data model:', markers);
+        }   
 
     }
 
@@ -201,7 +218,16 @@ export class LoopPlayer {
 
     }
 
+    _onAddMarker() {
+        if (this.wavesurfer.getDuration() <= 0) {
+            alert('Bitte lade zuerst eine Audiodatei');
+               return;
+        }
+        const currentTime = this.wavesurfer.getCurrentTime();
+        const label = prompt('Gib eine Bezeichnung für den Marker ein:', `Marker bei ${this.regionsManager.formatTime(currentTime)}`);
+        this.context.getRegionsManager().addMarkerAtCurrentPosition(label, currentTime);
 
+    }
 
     _onSpeedChange(e) {
         const rate = parseFloat(e.target.value);

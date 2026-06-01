@@ -7,6 +7,8 @@ export class RegionsManager {
     this.regions = context.getWaveSurfer().registerPlugin(RegionsPlugin.create());
     this.regionToPlay = null;
     this.guiElements = guiElements;
+    this.markers = [];
+
     this._init();
   }
 
@@ -14,8 +16,25 @@ export class RegionsManager {
     if (this.regionToPlay) {
       this.regionToPlay.remove();
       this.regionToPlay = null;
+      this.updateRegionInfo();
     }
-    this.updateRegionInfo();
+  }
+
+  addMarkerAtCurrentPosition(label, time) {
+    const marker = this.regions.addRegion({
+      start: time,
+      end: time,
+      color: 'rgba(255, 0, 0, 0.5)',
+      drag: true,
+      resize: false,
+      content: label,
+      contentEditable: false
+    });
+    this.markers.push(marker);
+
+    this._saveMarkersToStorage();
+
+    return marker;
   }
 
   createOrUsePlayRegion(start, end) {
@@ -37,6 +56,8 @@ export class RegionsManager {
         resize: true
       });
     }
+    this._saveRegionToStorage(this.regionToPlay);
+    this.updateRegionInfo();
 
     return this.regionToPlay;
   }
@@ -60,32 +81,56 @@ export class RegionsManager {
     this.regions.on('region-created', this._onRegionCreated.bind(this));
     this.regions.on('region-updated', this._onRegionUpdated.bind(this));
     this.regions.on('region-clicked', this._onRegionClicked.bind(this));
+    this.regions.on('region-double-clicked', this._onRegionDoubleClicked.bind(this));
 
     this.guiElements.clearRegions.addEventListener('click', this._onClearRegions.bind(this));
+
+
 
   }
 
   _onRegionCreated(region) {
-    this.regionToPlay = region;
-    this._saveRegionToStorage(region);
-    this.updateRegionInfo();
+
   }
 
   _onRegionUpdated(region) {
-    this.regionToPlay = region;
-    this._saveRegionToStorage(region);
-    this.updateRegionInfo();
+    if (region === this.regionToPlay) {
+      this._saveRegionToStorage(region);
+      this.updateRegionInfo();
+    } else {
+      // If region is part of markers, update its content
+      const markerIndex = this.markers.indexOf(region);
+      if (markerIndex !== -1) {
+
+        // Remove Marker if it is moved to startpoint 0
+
+        if (region.start < this.context.getWaveSurfer().getDuration() * 0.01) {
+          this.markers.splice(markerIndex, 1);
+          region.remove();
+        }
+
+
+        this._saveMarkersToStorage();
+      }
+
+    }
+
   }
 
   _onRegionClicked(region, e) {
     e.stopPropagation();
-    this.regionToPlay = region;
-    this._saveRegionToStorage(region);
-    this.updateRegionInfo();
-    this._playRegion(region);
   }
 
+  _onRegionDoubleClicked(region, e) {
+    e.stopPropagation();
+    const markerIndex = this.markers.indexOf(region);
+    if (markerIndex !== -1) {
+      const label = prompt('Gib eine Bezeichnung für den Marker ein:', `Marker bei ${this.formatTime(region.start)}`);
+      region.setOptions({ content: label });
+      this._saveMarkersToStorage();
+    }
 
+  }
 
   _onClearRegions() {
     this.clearRegions();
@@ -94,13 +139,23 @@ export class RegionsManager {
   }
 
   _clearStoredRegionForCurrentAudio() {
-        this.dataModel.deletePlayRegion();
-        this.dataModel.saveToLocalStorage();
+    this.dataModel.deletePlayRegion();
+    this.dataModel.saveToLocalStorage();
   }
 
   _saveRegionToStorage(region) {
-        this.dataModel.setPlayRegion(region.start, region.end);
-        this.dataModel.saveToLocalStorage();
+    this.dataModel.setPlayRegion(region.start, region.end);
+    this.dataModel.saveToLocalStorage();
+  }
+
+  _saveMarkersToStorage() {
+    console.log('Saving markers to storage:', this.markers);
+    const markersData = this.markers.map(marker => ({
+      Time: marker.start,
+      Label: marker.getContent()
+    }));
+    this.dataModel.setMarkers(markersData);
+    this.dataModel.saveToLocalStorage();
   }
 
   formatTime(seconds) {
@@ -109,5 +164,6 @@ export class RegionsManager {
     const ms = Math.floor((seconds % 1) * 1000);
     return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
   }
+
 
 };
