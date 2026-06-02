@@ -8,7 +8,7 @@ export class LoopPlayer {
         this.PLAYBACK_SETTINGS_STORAGE_KEY = 'loopPlayerPlaybackSettings';
         this.guiElements = guiElements;
         this.wavesurfer = context.getWaveSurfer();
-        this.regionsManager = context.getRegionsManager(this.guiElements);
+        this.regionsManager = context.getRegionsManager();
 
         this.regionToPlay = null;
         this.currentAudioName = null;
@@ -28,12 +28,18 @@ export class LoopPlayer {
         this.guiElements.playPause.addEventListener('click', this._onPlayPause.bind(this));
         this.guiElements.jumpToStart.addEventListener('click', this._onJumpToStart.bind(this));
         this.guiElements.addRegion.addEventListener('click', this._onAddRegion.bind(this));
+        this.guiElements.clearRegions.addEventListener('click', this._onClearRegions.bind(this));
         this.guiElements.addMarker.addEventListener('click', this._onAddMarker.bind(this));
         this.guiElements.speed.addEventListener('input', this._onSpeedChange.bind(this));
         this.guiElements.speedInput.addEventListener('input', this._onSpeedInputChange.bind(this));
         this.guiElements.speedInput.addEventListener('change', this._onSpeedInputCommit.bind(this));
         this.guiElements.waitTime.addEventListener('change', this._onWaitTimeChange.bind(this));
         this.guiElements.waitTime.addEventListener('input', this._onWaitTimeChange.bind(this));
+
+        this.guiElements.exportJson.addEventListener('click', this._onExportJson.bind(this));
+        this.guiElements.importJsonFile.addEventListener('change', this._onImportJson.bind(this));
+
+
 
         window.addEventListener('keydown', this._onKeyDown.bind(this));
 
@@ -58,7 +64,7 @@ export class LoopPlayer {
         if (file) {
             this.hasLoadedAudio = false;
 
-            
+
 
             const url = URL.createObjectURL(file);
             console.log('Loading audio file...');
@@ -68,17 +74,18 @@ export class LoopPlayer {
                 URL.revokeObjectURL(url);
             });
 
-            this.dataModel.setFile(file).then(() => {this.dataModel.saveToLocalStorage();});
-        
-    
+            this.dataModel.setFile(file).then(() => { this.dataModel.saveToLocalStorage(); });
+
+
             this.guiElements.loadedFileName.textContent = file.name || 'Keine Datei geladen';
 
             // Clear existing regions and markers when a new file is loaded
-            this.regionsManager.clearAllRegions();
+            this.regionsManager.clearRegions();
             this.regionsManager.clearAllMarkers();
 
 
         }
+        e.target.value = '';
     }
 
     // Event handler for when the audio file has finished loading and is ready to play
@@ -99,8 +106,11 @@ export class LoopPlayer {
             const duration = this.wavesurfer.getDuration();
             const start = Math.max(0, Math.min(region.Start, duration));
             const end = Math.max(0, Math.min(region.End, duration));
-            this.regionToPlay = this.context.getRegionsManager().createOrUsePlayRegion(start, end);
+            this.regionToPlay = this.regionsManager.createOrUsePlayRegion(start, end);
             console.log('Restored play region from data model:', this.regionToPlay);
+        } else
+        {
+            this.regionToPlay = null;
         }
 
         // Restore markers
@@ -108,11 +118,11 @@ export class LoopPlayer {
         if (markers && Array.isArray(markers)) {
             markers.forEach(marker => {
                 if (marker.Time >= 0 && marker.Time <= this.wavesurfer.getDuration()) {
-                    this.context.getRegionsManager().addMarkerAtCurrentPosition(marker.Label, marker.Time);
+                    this.regionsManager.addMarkerAtCurrentPosition(marker.Label, marker.Time);
                 }
             });
             console.log('Restored markers from data model:', markers);
-        }   
+        }
 
     }
 
@@ -139,16 +149,21 @@ export class LoopPlayer {
         reader.readAsDataURL(file);
     }
 
-    _loadAudioFromStorage() {
-        
-        this.context.getDataModel().loadFromLocalStorage();
-        const file = this.context.getDataModel().getFile();
+    async _loadAudioFromStorage() {
 
-        if (file)
-        {
+        this.context.getDataModel().loadFromLocalStorage();
+        const file = await this.context.getDataModel().getFile();
+
+        if (file && file.blob) {
             console.log('Loading previously selected audio file from data model...');
-            this.wavesurfer.load(file.dataUrl);
-            this.guiElements.loadedFileName.textContent = file.name
+            const url = URL.createObjectURL(file.blob);
+            this.wavesurfer.load(url);
+            this.wavesurfer.once('ready', () => {
+                URL.revokeObjectURL(url);
+            });
+            this.guiElements.loadedFileName.textContent = file.name;
+        } else {
+            this.guiElements.loadedFileName.textContent = 'Keine Datei geladen';
         }
     }
 
@@ -197,6 +212,10 @@ export class LoopPlayer {
             this.wavesurfer.play();
         }
     }
+    _onClearRegions() {
+        this.regionsManager.clearRegions();
+        this.regionToPlay = null;
+    }
 
     _onAddRegion() {
         if (this.wavesurfer.getDuration() <= 0) {
@@ -211,21 +230,18 @@ export class LoopPlayer {
         const regionStart = Math.max(0, currentTime - 1);
         const regionEnd = Math.min(duration, currentTime + 2);
 
-        this.regionToPlay = this.context.getRegionsManager().createOrUsePlayRegion(regionStart, regionEnd);
-
-        this.dataModel.setPlayRegion(regionStart, regionEnd);
-        this.dataModel.saveToLocalStorage();
+        this.regionToPlay = this.regionsManager.createOrUsePlayRegion(regionStart, regionEnd);
 
     }
 
     _onAddMarker() {
         if (this.wavesurfer.getDuration() <= 0) {
             alert('Bitte lade zuerst eine Audiodatei');
-               return;
+            return;
         }
         const currentTime = this.wavesurfer.getCurrentTime();
         const label = prompt('Gib eine Bezeichnung für den Marker ein:', `Marker bei ${this.regionsManager.formatTime(currentTime)}`);
-        this.context.getRegionsManager().addMarkerAtCurrentPosition(label, currentTime);
+        this.regionsManager.addMarkerAtCurrentPosition(label, currentTime);
 
     }
 
@@ -286,6 +302,27 @@ export class LoopPlayer {
         }
         this.dataModel.setWaitTime(waitTime);
         this.dataModel.saveToLocalStorage();
+    }
+
+    _onExportJson() {
+        this.dataModel.exportToJson();
+    }
+
+    _onImportJson(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        this.dataModel
+            .importFromJson(file)
+            .then(() => {
+                location.reload();
+            })
+            .catch((err) => {
+                alert('Fehler beim Importieren der JSON-Datei: ' + err.message);
+            })
+            .finally(() => {
+                e.target.value = '';
+            });
     }
 
 
@@ -379,8 +416,7 @@ export class LoopPlayer {
                 this.wavesurfer.play();
 
             }
-        } else
-        {
+        } else {
             this.wavesurfer.play();
         }
 

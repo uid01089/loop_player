@@ -19,7 +19,9 @@ const guiElements = {
   waitTime: document.getElementById('waitTime'),
   waitCountdown: document.getElementById('waitCountdown'),
   regionInfo: document.getElementById('regionTimes'),
-  addMarker: document.getElementById('addMarker')
+  addMarker: document.getElementById('addMarker'),
+  exportJson: document.getElementById('exportJson'),
+  importJsonFile: document.getElementById('importJsonFile')
 };
 
 console.log('GUI Elements:', guiElements);

@@ -16,8 +16,15 @@ export class RegionsManager {
     if (this.regionToPlay) {
       this.regionToPlay.remove();
       this.regionToPlay = null;
+      this._clearStoredRegionForCurrentAudio();
       this.updateRegionInfo();
     }
+  }
+
+  clearAllMarkers() {
+    this.markers.forEach(marker => marker.remove());
+    this.markers = [];
+    this._clearStoredMarkersForCurrentAudio();
   }
 
   addMarkerAtCurrentPosition(label, time) {
@@ -83,7 +90,6 @@ export class RegionsManager {
     this.regions.on('region-clicked', this._onRegionClicked.bind(this));
     this.regions.on('region-double-clicked', this._onRegionDoubleClicked.bind(this));
 
-    this.guiElements.clearRegions.addEventListener('click', this._onClearRegions.bind(this));
 
 
 
@@ -132,14 +138,14 @@ export class RegionsManager {
 
   }
 
-  _onClearRegions() {
-    this.clearRegions();
-    this._clearStoredRegionForCurrentAudio();
-
-  }
-
+ 
   _clearStoredRegionForCurrentAudio() {
     this.dataModel.deletePlayRegion();
+    this.dataModel.saveToLocalStorage();
+  }
+
+  _clearStoredMarkersForCurrentAudio() {
+    this.dataModel.clearAllMarkers();
     this.dataModel.saveToLocalStorage();
   }
 

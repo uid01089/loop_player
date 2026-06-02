@@ -1,6 +1,10 @@
 export class DataModel {
     constructor(context) {
         this.STORAGE_KEY = 'loopPlayer';
+        this.DB_NAME = 'loopPlayerDb';
+        this.DB_VERSION = 1;
+        this.AUDIO_STORE = 'audioFiles';
+        this.AUDIO_KEY = 'currentAudio';
 
         this.context = context;
         this.data = {
@@ -25,7 +29,11 @@ export class DataModel {
 
     saveToLocalStorage() {
         try {
-            const dataString = JSON.stringify(this.data);
+            const dataToStore = {
+                ...this.data,
+                File: this._toStoredFileMeta(this.data.File)
+            };
+            const dataString = JSON.stringify(dataToStore);
             localStorage.setItem(this.STORAGE_KEY, dataString);
         } catch (error) {
             console.warn('Could not save data model to localStorage.', error);
@@ -36,33 +44,108 @@ export class DataModel {
         try {
             const dataString = localStorage.getItem(this.STORAGE_KEY);
             if (dataString) {
-                this.data = JSON.parse(dataString);
+                const parsed = JSON.parse(dataString);
+                this.data = {
+                    ...this.data,
+                    ...parsed,
+                    File: this._toStoredFileMeta(parsed.File)
+                };
             }
         } catch (error) {
             console.warn('Could not load data model from localStorage.', error);
         }
     }
 
-    setFile(file) {
+    _toStoredFileMeta(fileMeta) {
+        if (!fileMeta || typeof fileMeta !== 'object') {
+            return null;
+        }
+
+        return {
+            name: fileMeta.name || '',
+            type: fileMeta.type || 'audio/*',
+            size: fileMeta.size || 0,
+            lastModified: fileMeta.lastModified || 0
+        };
+    }
+
+    _openDb() {
         return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-                const dataUrl = reader.result;
-                const json = {
-                    name: file.name,
-                    type: file.type,
-                    dataUrl: dataUrl
-                };
-                this.data.File = json;
-                resolve(json); // Signalisiert: Fertig!
+            const request = indexedDB.open(this.DB_NAME, this.DB_VERSION);
+
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(this.AUDIO_STORE)) {
+                    db.createObjectStore(this.AUDIO_STORE);
+                }
             };
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
+
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
         });
     }
 
-    getFile() {
-        return this.data.File;
+    async _putAudioBlob(blob) {
+        const db = await this._openDb();
+        try {
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(this.AUDIO_STORE, 'readwrite');
+                tx.objectStore(this.AUDIO_STORE).put(blob, this.AUDIO_KEY);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error);
+            });
+        } finally {
+            db.close();
+        }
+    }
+
+    async _getAudioBlob() {
+        const db = await this._openDb();
+        try {
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction(this.AUDIO_STORE, 'readonly');
+                const request = tx.objectStore(this.AUDIO_STORE).get(this.AUDIO_KEY);
+                request.onsuccess = () => resolve(request.result || null);
+                request.onerror = () => reject(request.error);
+            });
+        } finally {
+            db.close();
+        }
+    }
+
+    async setFile(file) {
+        if (!file) {
+            return null;
+        }
+
+        await this._putAudioBlob(file);
+
+        const fileMeta = {
+            name: file.name,
+            type: file.type || 'audio/*',
+            size: file.size || 0,
+            lastModified: file.lastModified || 0
+        };
+
+        this.data.File = fileMeta;
+        return fileMeta;
+    }
+
+    async getFile() {
+        if (!this.data.File) {
+            return null;
+        }
+
+        const blob = await this._getAudioBlob();
+        if (!blob) {
+            return null;
+        }
+
+        return {
+            ...this.data.File,
+            blob
+        };
     }
 
     setPlayRegion(start, end) {
@@ -104,5 +187,53 @@ export class DataModel {
 
     clearAllRegions() {
         this.data.PlayRegion = null;
+    }
+
+    exportToJson() {
+        const jsonString = JSON.stringify(this.data, null, 2);
+        const blob = new Blob([jsonString], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'loop_player_session.json';
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    importFromJson(file) {
+        return new Promise((resolve, reject) => {
+            if (!file) {
+                reject(new Error('Keine Datei übergeben.'));
+                return;
+            }
+
+            const reader = new FileReader();
+
+            reader.onload = (event) => {
+                try {
+                    const text = event?.target?.result;
+                    if (typeof text !== 'string') {
+                        throw new Error('Datei konnte nicht als Text gelesen werden.');
+                    }
+
+                    const parsed = JSON.parse(text);
+                    this.data = {
+                        ...this.data,
+                        ...parsed,
+                        File: this._toStoredFileMeta(parsed.File)
+                    };
+                    this.saveToLocalStorage();
+                    resolve(parsed);
+                } catch (err) {
+                    reject(err);
+                }
+            };
+
+            reader.onerror = () => {
+                reject(new Error('Datei konnte nicht gelesen werden.'));
+            };
+
+            reader.readAsText(file);
+        });
     }
 };
