@@ -115,6 +115,26 @@
       <strong>Aktueller Bereich:</strong> <span id="regionTimes">Kein Bereich ausgewählt</span>
     </div>
     <p class="text-muted">Lade eine Audiodatei, füge einen Bereich hinzu. Markiere wichtige Stellen mit Markern.</p>
+
+    <section id="usage" class="mt-5 mb-5">
+      <h2 class="h4">Bedienungsanleitung</h2>
+      <h3 class="h6 mt-3">Audiodateien laden</h3>
+      <p>Über das erste Dateifeld oben eine Audiodatei (z. B. MP3, M4A oder WAV) auswählen. Der Dateiname wird daneben angezeigt, die Wellenform erscheint darunter.</p>
+      <h3 class="h6 mt-3">Bereiche definieren</h3>
+      <p>Mit „Bereich hinzufügen" wird ein Loop-Bereich in der Wellenform angelegt. Die Start- und Endgriffe lassen sich per Maus verschieben, um den Bereich anzupassen. Beim Abspielen wird der Bereich wiederholt; Geschwindigkeit und Wartezeit zwischen den Wiederholungen werden in den Einstellungen darüber gewählt. „Bereich löschen" entfernt den Bereich wieder.</p>
+      <h3 class="h6 mt-3">Geschwindigkeit und Wartezeit</h3>
+      <p>Mit dem Regler oder dem Zahlenfeld bei „Geschwindigkeit" lässt sich das Abspielen zwischen 0,5x und 2x verlangsamen oder beschleunigen. Bei „Wartezeit (s)" kann eine Pause in Sekunden eingestellt werden, die vor dem Start der Wiedergabe abläuft (Countdown wird daneben angezeigt).</p>
+      <h3 class="h6 mt-3">Marker setzen und löschen</h3>
+      <p>Mit „Marker setzen" wird an der aktuellen Abspielposition ein Marker eingefügt. Zum Löschen den Marker mit der Maus nach links an den Anfang der Wellenform schieben.</p>
+      <h3 class="h6 mt-3">Einstellungen exportieren und laden</h3>
+      <p>Mit „Exportieren" werden Bereiche, Marker und Einstellungen als Session-Datei (.json) gespeichert. Zum Wiederherstellen die Audiodatei laden und anschließend die gespeicherte Session-Datei über das zweite Dateifeld („Session-Datei (.json)") auswählen.</p>
+      <p class="fw-bold">Wichtig: Zuerst muss die Audiodatei geladen werden, erst danach die Session-Datei.</p>
+      <h3 class="h6 mt-3">Tastenkürzel</h3>
+      <ul>
+        <li><kbd>←</kbd> (Pfeil nach links): Zum Anfang springen (wie „Zum Anfang")</li>
+        <li><kbd>→</kbd> (Pfeil nach rechts): Wiedergabe starten bzw. pausieren (wie „Play/Pause")</li>
+      </ul>
+    </section>
   </div>
 
   <script type="module" src="./loop_player.js"></script>
