@@ -1,7 +1,6 @@
-const CACHE = 'loopplayer-v1';
+const CACHE = 'loopplayer-v2';
 const CORE = [
   './',
-  './index.html',
   './region-handle.css',
   './loop_player.js',
   './Context.js',

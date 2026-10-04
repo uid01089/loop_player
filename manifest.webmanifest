@@ -3,7 +3,7 @@
   "short_name": "LoopPlayer",
   "description": "Audio-Looper mit Bereichen und Markern",
   "lang": "de",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
