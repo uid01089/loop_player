@@ -1,0 +1,26 @@
+{
+  "name": "loop-player",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.ts\" \"vite.config.ts\"",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "bootstrap": "^5.3.8",
+    "bootstrap-icons": "^1.13.2",
+    "wavesurfer.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.3",
+    "prettier": "^3.3.3",
+    "typescript": "^5.6.0",
+    "vite": "^7.0.0",
+    "vitest": "^5.0.5"
+  }
+}
