@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoopPlayer</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#0d6efd">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./region-handle.css">
+  <style>
+    body { font-family: sans-serif; margin: 2em; }
+    #waveform { width: 100%; height: 128px; margin-bottom: 1em; border: 1px solid #ccc; }
+    #regionInfo {
+      margin-top: 10px;
+      padding: 10px;
+      background-color: #f0f0f0;
+      border-radius: 4px;
+      min-height: 20px;
+    }
+    .region-time {
+      font-family: monospace;
+      background-color: #e0e0e0;
+      padding: 2px 6px;
+      border-radius: 3px;
+      margin: 0 2px;
+    }
+
+    .file-pill {
+      width: auto;
+      min-width: 220px;
+      border-radius: 999px;
+      border: 1px solid var(--bs-secondary-border-subtle, #cbd5e1);
+      padding: 0.35rem 0.6rem;
+      background: #fff;
+      font-size: 1rem;
+      line-height: 1.5;
+    }
+
+    .file-pill::file-selector-button {
+      border: 1px solid currentColor;
+      border-radius: 999px;
+      padding: 0.45rem 0.95rem;
+      margin-right: 0.75rem;
+      background: transparent;
+      color: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .file-pill:hover::file-selector-button {
+      background: rgba(13, 110, 253, 0.08);
+    }
+
+    .file-pill.file-pill-secondary:hover::file-selector-button {
+      background: rgba(108, 117, 125, 0.12);
+    }
+
+    dialog.lp-dialog {
+      border: 1px solid #dee2e6;
+      border-radius: 0.5rem;
+      padding: 1.25rem;
+      min-width: 320px;
+      max-width: min(90vw, 480px);
+    }
+
+    dialog.lp-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.4);
+    }
+
+    .lp-dialog-form {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .lp-dialog-message {
+      display: block;
+      font-size: 1rem;
+      margin: 0;
+    }
+
+    .lp-dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
+    .sw-update-banner {
+      position: fixed;
+      bottom: 1rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1080;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.5rem 0.5rem 0.5rem 1rem;
+      background: #0d6efd;
+      color: #fff;
+      border-radius: 999px;
+      box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.3);
+    }
+  </style>
+  <script type="module" crossorigin src="./assets/index-BLhnWAkO.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BDYusITZ.css">
+</head>
+<body>
+  <div class="container-fluid px-2 px-md-5">
+    <h1 class="mt-3 mb-4 text-center">LoopPlayer</h1>
+    <div class="mb-3 d-flex flex-column flex-md-row align-items-center gap-3">
+      <input type="file" id="audioFile" accept="audio/*,.m4a,.mp3,.wav" class="file-pill text-primary" aria-label="Audiodatei auswählen">
+      <span id="loadedFileName" class="text-muted small" aria-live="polite">Keine Datei geladen</span>
+      <input type="file" id="importJsonFile" accept=".json" class="file-pill file-pill-secondary text-secondary" aria-label="Session-Datei (.json) auswählen">
+      <span class="text-muted small">Session-Datei (.json)</span>
+      <button id="exportJson" class="btn btn-outline-secondary rounded-pill px-3 d-flex align-items-center gap-2">
+        <i class="bi bi-download"></i>
+        <span>Exportieren</span>
+      </button>
+    </div>
+    <div id="waveform" class="mb-3"></div>
+    <div id="controls" class="mb-3 row g-2 align-items-center">
+      <div class="col-12 col-md-auto mb-2 mb-md-0 d-flex flex-wrap gap-2">
+        <button id="playPause" class="btn btn-outline-primary btn-lg rounded-pill px-4 d-flex align-items-center gap-2">
+          <i class="bi bi-play-circle-fill"></i>
+          <span>Play</span>
+        </button>
+        <button id="addRegion" class="btn btn-outline-success btn-lg rounded-pill px-4 d-flex align-items-center gap-2">
+          <i class="bi bi-plus-circle"></i>
+          <span>Bereich hinzufügen</span>
+        </button>
+        <button id="addMarker" class="btn btn-outline-warning btn-lg rounded-pill px-4 d-flex align-items-center gap-2">
+          <i class="bi bi-flag"></i>
+          <span>Marker setzen</span>
+        </button>
+        <button id="clearRegions" class="btn btn-outline-danger btn-lg rounded-pill px-4 d-flex align-items-center gap-2">
+          <i class="bi bi-x-circle"></i>
+          <span>Bereich löschen</span>
+        </button>
+        <button id="jumpToStart" class="btn btn-outline-info btn-lg rounded-pill px-4 d-flex align-items-center gap-2">
+          <i class="bi bi-skip-backward-circle"></i>
+          <span>Zum Anfang</span>
+        </button>
+      </div>
+      <div class="col-12 col-md-auto mb-2 mb-md-0">
+        <label class="form-label me-2 mb-0" for="speed">Geschwindigkeit:</label>
+        <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1" class="form-range d-inline-block align-middle" style="width:120px;max-width:40vw;vertical-align:middle;">
+        <input type="number" id="speedInput" min="0.5" max="2" step="0.05" value="1" class="form-control d-inline-block align-middle ms-2" style="width:5.5em;max-width:25vw;" aria-label="Geschwindigkeit (Zahlenwert)">
+        <span id="speedValue" class="ms-1">1.00x</span>
+      </div>
+      <div class="col-12 col-md-auto mb-2 mb-md-0">
+        <label class="form-label me-2 mb-0" for="waitTime">Wartezeit (s):</label>
+        <input type="number" id="waitTime" min="0" max="10" step="1" value="0" class="form-control d-inline-block align-middle" style="width:4em;max-width:20vw;">
+      </div>
+      <div class="col-12 col-md-auto">
+        <span id="waitCountdown" class="ms-2 fw-bold text-primary" aria-live="polite"></span>
+      </div>
+    </div>
+    <div id="regionInfo" class="mb-3">
+      <strong>Aktueller Bereich:</strong> <span id="regionTimes" aria-live="polite">Kein Bereich ausgewählt</span>
+    </div>
+    <p class="text-muted">Lade eine Audiodatei, lege einen Bereich fest und drücke Play. Markiere wichtige Stellen mit Markern.</p>
+
+    <section id="usage" class="mt-5 mb-5">
+      <h2 class="h4">Bedienungsanleitung</h2>
+      <h3 class="h6 mt-3">Audiodateien laden</h3>
+      <p>Über das erste Dateifeld oben eine Audiodatei (z. B. MP3, M4A oder WAV) auswählen. Der Dateiname wird daneben angezeigt, die Wellenform erscheint darunter.</p>
+      <h3 class="h6 mt-3">Bereiche definieren</h3>
+      <p>Mit „Bereich hinzufügen" wird ein Loop-Bereich in der Wellenform angelegt. Die Start- und Endgriffe lassen sich per Maus verschieben, um den Bereich anzupassen. Beim Abspielen wird der Bereich fortlaufend wiederholt. „Bereich löschen" entfernt den Bereich wieder.</p>
+      <h3 class="h6 mt-3">Geschwindigkeit und Wartezeit</h3>
+      <p>Mit dem Regler oder dem Zahlenfeld bei „Geschwindigkeit" lässt sich das Abspielen zwischen 0,5x und 2x verlangsamen oder beschleunigen. Bei „Wartezeit (s)" kann eine Verzögerung von 0 bis 10 Sekunden eingestellt werden: Nach dem Klick auf „Play" (oder der Taste →) läuft zuerst ein Countdown („Warte: …s") ab, erst danach startet die Wiedergabe. So bleibt Zeit, sich z. B. mit dem Instrument bereitzumachen. Ein erneuter Klick während des Countdowns bricht ihn nicht ab, sondern startet ihn neu; eine Änderung der Wartezeit bricht den laufenden Countdown ab. Zwischen den Loop-Wiederholungen gibt es keine Wartezeit.</p>
+      <h3 class="h6 mt-3">Marker setzen und löschen</h3>
+      <p>Mit „Marker setzen" wird an der aktuellen Abspielposition ein Marker eingefügt. Zum Umbenennen einen Marker doppelklicken. Zum Löschen den Marker mit der Maus nach links an den Anfang der Wellenform schieben.</p>
+      <h3 class="h6 mt-3">Einstellungen exportieren und laden</h3>
+      <p>Mit „Exportieren" werden Bereiche, Marker und Einstellungen als Session-Datei (.json) gespeichert. War eine Audiodatei geladen, wird sie mit in die Session-Datei eingebettet.</p>
+      <p>Zum Wiederherstellen die Session-Datei über das zweite Dateifeld („Session-Datei (.json)") auswählen; die Seite wird danach automatisch neu geladen und stellt alles wieder her. Enthält die Session-Datei die eingebettete Audiodatei, ist kein vorheriges Laden der Audiodatei nötig.</p>
+      <p class="fw-bold">Wichtig: Enthält die Session-Datei keine Audiodatei, muss zuerst die Audiodatei geladen werden, erst danach die Session-Datei.</p>
+      <h3 class="h6 mt-3">Tastenkürzel</h3>
+      <ul>
+        <li><kbd>←</kbd> (Pfeil nach links): Zum Anfang springen (wie „Zum Anfang")</li>
+        <li><kbd>→</kbd> (Pfeil nach rechts): Wiedergabe starten bzw. pausieren (wie „Play/Pause")</li>
+      </ul>
+      <p>Die Tastenkürzel sind außerhalb von Eingabefeldern aktiv, damit dort das normale Bewegen des Cursors funktioniert.</p>
+      <h3 class="h6 mt-3">Als App installieren</h3>
+      <p>Die Seite kann als Web-App installiert werden (z. B. über das Installieren-Symbol in der Adressleiste von Chrome/Edge oder „Zum Home-Bildschirm" auf dem Smartphone). Voraussetzung ist der Aufruf über HTTPS oder <code>localhost</code>. Nach dem ersten Laden funktioniert die App auch offline.</p>
+    </section>
+
+    <footer id="credits" class="border-top pt-3 mb-4 text-muted small">
+      <h2 class="h6">Verwendete Komponenten</h2>
+      <ul class="mb-0">
+        <li><a href="https://wavesurfer.xyz/" target="_blank" rel="noopener">wavesurfer.js</a> 7 (inkl. Regions-Plugin), Wellenform und Audiowiedergabe – Lizenz: BSD-3-Clause</li>
+        <li><a href="https://getbootstrap.com/" target="_blank" rel="noopener">Bootstrap</a> 5.3.8, Layout und Styling (CSS wird mit der App gebündelt ausgeliefert) – Lizenz: MIT</li>
+        <li><a href="https://icons.getbootstrap.com/" target="_blank" rel="noopener">Bootstrap Icons</a> 1.13.2, Symbole (Icon-CSS mit Schriftarten wird mit der App gebündelt ausgeliefert) – Lizenz: MIT</li>
+      </ul>
+    </footer>
+  </div>
+
+</body>
+</html>
