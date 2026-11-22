@@ -1,4 +1,4 @@
-const CACHE = 'loopplayer-v3';
+const CACHE = 'loopplayer-v4';
 const CORE = [
   './',
   './region-handle.css',

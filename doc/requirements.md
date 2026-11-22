@@ -54,7 +54,8 @@ backend/server storage, user accounts, and i18n beyond German.
   `{ File, PlayRegion, Markers, PlaybackSpeed, WaitTime }`
   (`src/types.ts:55-61`, `src/DataModel.ts:26-34`). Session files additionally
   contain an optional top-level `Audio` key (base64 data URL) when the audio was
-  stored at export time (`src/DataModel.ts:496-517`).
+  stored at export time (`src/DataModel.ts:496-517`). `SessionImportMode`
+  (`src/types.ts:71`) selects between a full import and applying settings only.
 
 ## 3. System overview
 
@@ -74,11 +75,12 @@ backend/server storage, user accounts, and i18n beyond German.
   imported state through a private field-by-field normalizer, persists state to
   `localStorage` (key `loopPlayer`) and the audio blob to IndexedDB
   (`loopPlayerDb` / store `audioFiles` / key `currentAudio`), and implements JSON
-  session export/import (optionally self-contained with embedded audio).
+  session export/import (optionally self-contained with embedded audio) with a
+  full or settings-only import mode.
 - **Helpers:** `src/utils.ts` contains the pure formatting/clamping helpers
   (`formatTime`, `clampSpeed`, `clampWaitTime`); `src/dialogs.ts` contains the
-  accessible native `<dialog>`-based prompt/message helpers (`askText`,
-  `showMessage`) replacing `window.prompt()`/`window.alert()`.
+  accessible native `<dialog>`-based prompt/message/choice helpers (`askText`,
+  `showMessage`, `askChoice`) replacing `window.prompt()`/`window.alert()`.
 - **Static assets:** `index.html` (German UI), `public/sw.js` (service worker),
   `public/manifest.webmanifest` (PWA manifest), `public/region-handle.css`.
 - **Tooling:** Vite 7 (`vite.config.ts`), strict TypeScript (`tsconfig.json`),
@@ -570,31 +572,37 @@ contains exactly the five state fields.
    silent partial export).
 
 #### FR-036 — Import session JSON (with optional embedded audio) and reload
-**Priority:** Must · **Trace:** `src/LoopPlayer.ts:504-523`, `src/DataModel.ts:521-552,471-493`, `index.html:112,174-177`
+**Priority:** Must · **Trace:** `src/LoopPlayer.ts:505-539`, `src/DataModel.ts:525-569,471-493`, `index.html:112,175-183`
 
-The session file input (accept `.json`) reads a JSON file, validates that the
-content is an object, decodes an optional `Audio` base64 data URL (fetch of the
-data URL → blob → store in IndexedDB; data URLs only, no network fetches) and
-stores its metadata, merges the normalized state into the current state (missing
-fields keep current values; all fields normalized per NFR-006), saves to
-`localStorage`, and reloads the page to apply it. If the session contains embedded
-audio but no `File` metadata, minimal file metadata (name `""`, type from the
-decoded blob or `audio/*`, size, lastModified `0`) is derived so the audio can be
-restored. The intended workflow: a session containing the embedded audio can be
-imported without loading the audio first; a session without embedded audio requires
-loading the audio file first, then importing the session.
+The session file input (accept `.json`) lets the user choose an import mode
+(FR-051), then reads a JSON file and validates that the content is an object. In
+`full` mode it decodes an optional `Audio` base64 data URL (fetch of the data URL
+→ blob → store in IndexedDB; data URLs only, no network fetches) and merges all
+normalized state fields into the current state (missing fields keep current
+values; all fields normalized per NFR-006). In `settings` mode it keeps the
+current audio blob and `File` metadata and merges only `PlayRegion`, `Markers`,
+`PlaybackSpeed` and `WaitTime`. The merged state is saved to `localStorage` and the
+page reloads to apply it. If a full import contains embedded audio but no `File`
+metadata, minimal file metadata (name `""`, type from the decoded blob or
+`audio/*`, size, lastModified `0`) is derived so the audio can be restored. The
+intended workflow: a session containing the embedded audio can be imported without
+loading the audio first; a session without embedded audio requires loading the
+audio file first, then importing the session.
 
 **Acceptance criteria**
-1. Importing a valid session file reloads the page; after reload the restored
-   region/markers/settings match the file (region and markers clamped/filtered to
-   the loaded audio's duration per FR-025/FR-028/FR-034).
+1. A full import of a valid session file reloads the page; after reload the
+   restored audio/region/markers/settings match the file (region and markers
+   clamped/filtered to the loaded audio's duration per FR-025/FR-028/FR-034).
 2. Importing a self-contained session (with `Audio`) restores the audio, region,
    markers and settings without the user having loaded the audio beforehand.
-3. A JSON file whose top level is not an object is rejected with an error (FR-037).
-4. An `Audio` value that is not a `data:` URL string is ignored (no network access).
+3. A settings-only import keeps the currently loaded audio and its `File`
+   metadata, ignores any `Audio` key, and applies region/markers/settings to that
+   audio after the reload.
+4. A JSON file whose top level is not an object is rejected with an error (FR-037).
+5. An `Audio` value that is not a `data:` URL string is ignored (no network access).
 
 #### FR-037 — Import error feedback
-**Priority:** Must · **Trace:** `src/LoopPlayer.ts:514-518`, `src/DataModel.ts:521-537,471-493`
+**Priority:** Must · **Trace:** `src/LoopPlayer.ts:533-539`, `src/DataModel.ts:525-542,471-493`
 
 Import failures show a German message in an accessible modal dialog
 (`Fehler beim Importieren der JSON-Datei: <reason>`); reasons include "no file
@@ -610,19 +618,38 @@ passed" (`Keine Datei übergeben.`), "file could not be read as text"
 2. Every import failure is reported to the user with a German, actionable message.
 
 #### FR-038 — Import file input reset
-**Priority:** Should · **Trace:** `src/LoopPlayer.ts:520-522`
+**Priority:** Should · **Trace:** `src/LoopPlayer.ts:537-539`
 
 After each import attempt (success or failure) the file input value is cleared, so
-re-selecting the same file triggers a new import.
+re-selecting the same file triggers a new import. Cancelling the import mode dialog
+also resets the input without importing anything.
 
 **Acceptance criteria**
 1. Selecting the same session file twice in a row works without reloading the page
    in between.
+2. Cancelling the mode dialog leaves the current state unchanged and allows the
+   same file to be selected again.
+
+#### FR-051 — Import mode choice
+**Priority:** Must · **Trace:** `src/LoopPlayer.ts:511-530`, `src/dialogs.ts:142-192`, `src/types.ts:71`
+
+After selecting a session file, an accessible modal `askChoice` dialog asks which
+scope to import: `full` ("Komplett importieren") replaces the current audio,
+`File` metadata, region, markers and settings with the session content; `settings`
+("Nur Einstellungen übernehmen") keeps the current audio and `File` metadata and
+applies only region, markers, playback speed and wait time. Both options include a
+German description of their effect; `Abbrechen` (or Escape) cancels without import.
+
+**Acceptance criteria**
+1. Choosing "Komplett importieren" calls the import with mode `full`.
+2. Choosing "Nur Einstellungen übernehmen" calls the import with mode `settings`.
+3. Cancelling the dialog performs no import and no reload.
+4. The choice dialog is native-modal, focused, styled and removed after closing.
 
 ### I. Keyboard shortcuts
 
 #### FR-039 — Arrow-key shortcuts with editable-field exemption
-**Priority:** Must · **Trace:** `src/LoopPlayer.ts:257-285`, `index.html:178-183`
+**Priority:** Must · **Trace:** `src/LoopPlayer.ts:257-285`, `index.html:184-189`
 
 Global keyboard shortcuts (window-level): `ArrowLeft` triggers jump-to-start
 (FR-014) and `ArrowRight` triggers play/pause (FR-010). Both are guarded with
@@ -671,12 +698,12 @@ button that reloads the page so the update takes effect. The banner has
 
 On install, the service worker pre-caches the core static assets: `./`,
 `./region-handle.css`, `./manifest.webmanifest`, `./icons/icon-192.png`,
-`./icons/icon-512.png` (cache name `loopplayer-v3`). On activation it deletes all
+`./icons/icon-512.png` (cache name `loopplayer-v4`). On activation it deletes all
 older caches, calls `skipWaiting()` and `clients.claim()` so updates take effect
 immediately.
 
 **Acceptance criteria**
-1. After first load, the five core assets are present in the `loopplayer-v3` cache.
+1. After first load, the five core assets are present in the `loopplayer-v4` cache.
 2. Installing a new SW version (cache name bump) removes old caches on activation.
 
 #### FR-043 — Runtime caching (stale-while-revalidate, same-origin assets)
@@ -721,22 +748,22 @@ info texts, dialog prompts/messages and error feedback are in German.
    in German.
 
 #### FR-046 — Built-in usage instructions
-**Priority:** Should · **Trace:** `index.html:164-186`
+**Priority:** Should · **Trace:** `index.html:166-192`
 
 The page contains a `Bedienungsanleitung` section documenting: loading audio,
 defining regions, speed & wait time (incl. countdown restart semantics, cancel on
 wait-time change, and no wait between loops), setting/renaming/deleting markers
 (drag-to-start), session export/import incl. self-contained sessions (embedded
 audio → import without loading the audio first; no embedded audio → audio first,
-then session), keyboard shortcuts (inactive inside editable fields), and PWA
-installation.
+then session) and the full vs. settings-only import choice, keyboard shortcuts
+(inactive inside editable fields), and PWA installation.
 
 **Acceptance criteria**
 1. The section covers each of the listed topics and matches actual behavior
    (verified against FR-011/013/014/021/023/024/031/032/033/036/039/044).
 
 #### FR-047 — Third-party credits
-**Priority:** Should · **Trace:** `index.html:188-194`
+**Priority:** Should · **Trace:** `index.html:196-202`
 
 A footer lists the used components with licenses: wavesurfer.js 7 (incl. Regions
 plugin, BSD-3-Clause), Bootstrap (MIT, CSS bundled with the app), Bootstrap Icons
@@ -760,22 +787,25 @@ squared region corners to make grabbing easier.
 ### L. Dialogs & prompts
 
 #### FR-049 — Accessible dialog helpers
-**Priority:** Must · **Trace:** `src/dialogs.ts:80-140`, `index.html:61-89`
+**Priority:** Must · **Trace:** `src/dialogs.ts:80-202`, `index.html:61-89`
 
 `window.prompt()` and `window.alert()` are replaced by accessible native
 `<dialog>`-based helpers: `askText(message, defaultValue)` resolves to the entered
-text or `null` when cancelled (Abbrechen button or Escape), and `showMessage(message)`
-shows a message with an OK button. Both are modal via `showModal()` (native focus
-trapping), use German buttons (`Übernehmen`/`Abbrechen`/`OK`), and remove themselves
-from the DOM after closing. All user-facing call sites (marker add, marker rename,
-no-audio guards, import errors) use these helpers.
+text or `null` when cancelled (Abbrechen button or Escape), `showMessage(message)`
+shows a message with an OK button, and `askChoice(message, choices)` resolves to
+one of the offered values or `null` when cancelled (FR-051). All are modal via
+`showModal()` (native focus trapping), use German buttons
+(`Übernehmen`/`Abbrechen`/`OK`), and remove themselves from the DOM after closing.
+All user-facing call sites (marker add, marker rename, no-audio guards, import
+mode and errors) use these helpers.
 
 **Acceptance criteria**
 1. `askText` resolves with the entered text on confirm and `null` on cancel/Escape.
 2. `showMessage` resolves when the dialog is closed.
-3. Focus is trapped in the dialog while it is open (native `showModal()` behavior)
+3. `askChoice` resolves the selected value and `null` on cancel.
+4. Focus is trapped in the dialog while it is open (native `showModal()` behavior)
    and the intended control is focused on open.
-4. The dialog elements are styled (`dialog.lp-dialog`, see `index.html:61-89`) and
+5. The dialog elements are styled (`dialog.lp-dialog`, see `index.html:61-89`) and
    removed from the DOM after closing.
 
 ### M. Startup integrity
@@ -797,7 +827,7 @@ startup with an error `Missing required GUI element: #<id>` (typed lookup via a
 ## 5. Non-functional requirements
 
 #### NFR-001 — Offline capability after first load
-**Priority:** Must · **Trace:** `public/sw.js`, `src/DataModel.ts:239-274`, `index.html:184-186`, `src/main.ts:57-112`
+**Priority:** Must · **Trace:** `public/sw.js`, `src/DataModel.ts:239-274`, `index.html:190-192`, `src/main.ts:57-112`
 
 After the first full visit (online), the app is fully usable offline for the
 previously loaded audio: app shell, bundled JS/CSS (including Bootstrap and the
@@ -954,12 +984,12 @@ explicitly out of scope.
 |---|---|
 | `src/main.ts` | FR-028, FR-034 (startup restore), FR-040, FR-041, FR-050, startup wiring for all FRs |
 | `src/Context.ts` | FR-008 (WaveSurfer config), shared singletons for all FRs |
-| `src/LoopPlayer.ts` | FR-001, FR-004–007, FR-009–016, FR-019–021, FR-026–033, FR-035–039, FR-045, NFR-008 |
+| `src/LoopPlayer.ts` | FR-001, FR-004–007, FR-009–016, FR-019–021, FR-026–033, FR-035–039, FR-045, FR-051, NFR-008 |
 | `src/RegionsManager.ts` | FR-006, FR-009, FR-015–020, FR-021–025, FR-045, FR-048 |
-| `src/DataModel.ts` | FR-002–004, FR-025, FR-027, FR-030, FR-035–037, FR-045, NFR-005/006/007 |
+| `src/DataModel.ts` | FR-002–004, FR-025, FR-027, FR-030, FR-035–037, FR-045, FR-051, NFR-005/006/007 |
 | `src/utils.ts` | FR-020 (formatTime), FR-027 (clampSpeed), FR-030/031 (clampWaitTime) |
-| `src/dialogs.ts` | FR-016, FR-021, FR-023, FR-037, FR-045, FR-049, NFR-008/009 |
-| `src/types.ts` | State model types backing FR-002/003/025, NFR-006 |
+| `src/dialogs.ts` | FR-016, FR-021, FR-023, FR-037, FR-045, FR-049, FR-051, NFR-008/009 |
+| `src/types.ts` | State model types backing FR-002/003/025, `SessionImportMode` (FR-051), NFR-006 |
 | `src/*.test.ts` | NFR-010 (unit tests for utils, dialogs, DataModel normalization) |
 | `index.html` | FR-001, FR-005, FR-010, FR-015–016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (dialog styles), NFR-009 |
 | `public/sw.js` | FR-042–043, NFR-001 |
@@ -984,7 +1014,7 @@ explicitly out of scope.
    wavesurfer.js 7; this document treats the observed library behavior as the
    requirement.
 4. **HTTPS or localhost deployment.** PWA install and service worker require a
-   secure context; the usage section states this explicitly (`index.html:185`).
+   secure context; the usage section states this explicitly (`index.html:191`).
 5. **Desktop-first usage.** The layout is responsive (Bootstrap grid), but the
    core interactions (region/marker dragging) are pointer-centric.
 
@@ -1011,7 +1041,7 @@ decision: improve all issues). Where each resolution is specified:
   production paths (`console.warn` inside catch blocks kept); the stale "click the
   region to play" hint was replaced by an accurate hint
   ("Lade eine Audiodatei, lege einen Bereich fest und drücke Play.", also reflected
-  in the visible HTML hint, `index.html:162`).
+  in the visible HTML hint, `index.html:163`).
 - **OBS-06 — resolved.** The initial play button label in `index.html` is `Play`,
   matching the runtime labels (FR-010).
 - **OBS-07 — resolved.** The object URL is revoked on `error` as well as `ready`,

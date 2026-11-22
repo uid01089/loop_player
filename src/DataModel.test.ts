@@ -308,4 +308,65 @@ describe("DataModel.importFromJson", () => {
     );
     vi.unstubAllGlobals();
   });
+
+  it("settings mode keeps the current file and embedded audio untouched", async () => {
+    seedStorage(validPersistedState);
+    dataModel.loadFromLocalStorage();
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const putSpy = vi
+      .spyOn(
+        dataModel as unknown as {
+          _putAudioBlob: (blob: Blob) => Promise<void>;
+        },
+        "_putAudioBlob",
+      )
+      .mockResolvedValue(undefined);
+
+    const imported = await dataModel.importFromJson(
+      sessionFile({
+        File: {
+          name: "other.mp3",
+          type: "audio/mpeg",
+          size: 99,
+          lastModified: 1,
+        },
+        PlayRegion: { Start: 2, End: 4 },
+        Markers: [{ Time: 3, Label: "Neu" }],
+        PlaybackSpeed: 9,
+        WaitTime: 7,
+        Audio: "data:audio/mpeg;base64,SGFsbG8=",
+      }),
+      "settings",
+    );
+
+    expect(imported).toEqual({
+      File: validPersistedState.File,
+      PlayRegion: { Start: 2, End: 4 },
+      Markers: [{ Time: 3, Label: "Neu" }],
+      PlaybackSpeed: 2,
+      WaitTime: 7,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(putSpy).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")).toEqual(
+      imported,
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("settings mode keeps current values for fields missing from the session", async () => {
+    seedStorage(validPersistedState);
+    dataModel.loadFromLocalStorage();
+
+    const imported = await dataModel.importFromJson(
+      sessionFile({ PlaybackSpeed: 0.75 }),
+      "settings",
+    );
+
+    expect(imported).toEqual({
+      ...validPersistedState,
+      PlaybackSpeed: 0.75,
+    });
+  });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { askText, showMessage } from "./dialogs";
+import { askChoice, askText, showMessage } from "./dialogs";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -41,6 +41,37 @@ describe("askText", () => {
       .click();
     await pending;
     expect(document.querySelector("dialog.lp-dialog")).toBeNull();
+  });
+});
+
+describe("askChoice", () => {
+  const choices = [
+    { value: "full", label: "Komplett importieren", description: "Alles" },
+    {
+      value: "settings",
+      label: "Nur Einstellungen übernehmen",
+      description: "Nur die Einstellungen",
+    },
+  ] as const;
+
+  it("resolves the selected value and removes the dialog", async () => {
+    const pending = askChoice("Wahl", choices);
+    const button = actionButtons().find(
+      (b) => b.textContent === "Nur Einstellungen übernehmen",
+    )!;
+    button.click();
+
+    await expect(pending).resolves.toBe("settings");
+    expect(document.querySelector("dialog.lp-dialog")).toBeNull();
+  });
+
+  it("resolves null on cancel", async () => {
+    const pending = askChoice("Wahl", choices);
+    actionButtons()
+      .find((b) => b.type === "button")!
+      .click();
+
+    await expect(pending).resolves.toBeNull();
   });
 });
 

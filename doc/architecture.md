@@ -32,8 +32,8 @@ full visit (NFR-001).
   FR-036).
 - **No backend.** There is no server component, no user account and no upload path.
   The only network activity is the app fetching its own (same-origin) assets — the
-  single `fetch` call in application code decodes a local `data:` URL during session
-  import (NFR-007, FR-036 AC4).
+  single `fetch` call in application code decodes a local `data:` URL during a full
+  session import (NFR-007, FR-036 AC5; settings-only imports never call `fetch`).
 - **All user data is local.** Application state lives in `localStorage` (key
   `loopPlayer`), the audio blob in IndexedDB (database `loopPlayerDb`, store
   `audioFiles`, key `currentAudio`) (FR-002/FR-003). Both are accessed exclusively
@@ -45,9 +45,9 @@ full visit (NFR-001).
 - **Composition via a small service-locator hub** (`src/Context.ts`) instead of a
   framework or DI container — appropriate for a five-module application (decision
   D8, section 7).
-- **German UI** throughout; all user-facing feedback uses accessible native
-  `<dialog>` helpers rather than `prompt()`/`alert()` (FR-045, FR-049, NFR-008,
-  OBS-01/OBS-11).
+- **German UI** throughout; all user-facing feedback and the session-import mode
+  choice use accessible native `<dialog>` helpers rather than `prompt()`/`alert()`
+  or `confirm()` (FR-045, FR-049, FR-051, NFR-008, OBS-01/OBS-11).
 
 ### 1.3 Scope
 
@@ -175,9 +175,11 @@ Responsibilities:
   play/pause, `!e.repeat` guard, `preventDefault`, editable-field exemption
   (FR-039, OBS-02).
 - **Session triggers** (`_onExportJson`, `_onImportJson`,
-  `src/LoopPlayer.ts:492-523`): delegates to DataModel; reload after successful
-  import, German error dialog on failure, input reset in `finally`
-  (FR-035–FR-038).
+  `src/LoopPlayer.ts:492-540`): delegates to DataModel; the import first asks via
+  `askChoice` whether to replace the song (`full`) or apply only
+  region/markers/settings to the current song (`settings`), reloads after a
+  successful import, shows a German error dialog on failure, and resets the input
+  in `finally` also on cancellation (FR-035–FR-038, FR-051).
 
 ### 2.5 Region & marker manager — `src/RegionsManager.ts`
 
@@ -249,9 +251,12 @@ Responsibilities:
   top-level `Audio` key; downloads pretty-printed `loop_player_session.json`
   (FR-035).
 - **Session import** (`importFromJson` + `_extractImportedAudio`,
-  `src/DataModel.ts:471-551`): German error messages, JSON/object validation,
-  data:-URL-only embedded-audio decode into IndexedDB, normalization merge with
-  current state, minimal metadata derivation, save to localStorage (FR-036/FR-037).
+  `src/DataModel.ts:471-568`): German error messages, JSON/object validation,
+  normalization merge, and a `SessionImportMode` argument (`src/types.ts:71`):
+  `full` decodes a data:-URL-only embedded audio into IndexedDB, replaces all
+  five state fields and derives minimal metadata when needed; `settings` skips
+  audio decoding and `File` replacement, applying only region/markers/speed/wait.
+  Both modes save to localStorage (FR-036/FR-037/FR-051).
 
 ### 2.7 Pure helpers and shared types — `src/utils.ts`, `src/types.ts`
 
@@ -269,20 +274,23 @@ Responsibilities:
 ### 2.8 Dialog helpers — `src/dialogs.ts`
 
 `dialogs.ts` replaces `window.prompt()`/`window.alert()` with accessible native
-`<dialog>`-based helpers (OBS-01, FR-049):
+`<dialog>`-based helpers (OBS-01, FR-049/FR-051):
 
 - `askText(message, defaultValue)` — modal text prompt; resolves with the entered
   text on confirm (`Übernehmen`, or implicit Enter submission) and `null` on cancel
   (`Abbrechen` button or Escape) (`src/dialogs.ts:80-121`).
+- `askChoice(message, choices)` — modal choice with one submit button per
+  option (each with a visible description) and `Abbrechen`; resolves the selected
+  value or `null` on cancel (FR-051) (`src/dialogs.ts:124-192`).
 - `showMessage(message)` — modal message with an `OK` button
-  (`src/dialogs.ts:129-140`).
-- Both use `showModal()` (native focus trapping), focus the intended control on
+  (`src/dialogs.ts:194-205`).
+- All use `showModal()` (native focus trapping), focus the intended control on
   open, style themselves via the `dialog.lp-dialog` rules in `index.html:61-89`,
   and remove their DOM nodes after closing (`src/dialogs.ts:52-70`).
 
 All user-facing call sites use these helpers: marker add/rename (FR-021/FR-023),
-no-audio guards (FR-016) and import errors (FR-037) — the dialog-based feedback
-required by NFR-008/NFR-009.
+no-audio guards (FR-016), the import mode choice (FR-051) and import errors
+(FR-037) — the dialog-based feedback required by NFR-008/NFR-009.
 
 ### 2.9 Static assets and browser layer
 
@@ -291,8 +299,8 @@ required by NFR-008/NFR-009.
   (`aria-live="polite"`), inline styles for dialogs and the SW update banner, the
   `Bedienungsanleitung` section (FR-046), the third-party credits footer
   (FR-047), manifest/icon links and the module script tag
-  (`index.html:1-200`).
-- `public/sw.js` — the hand-written service worker: pre-cache `loopplayer-v3`,
+  (`index.html:1-205`).
+- `public/sw.js` — the hand-written service worker: pre-cache `loopplayer-v4`,
   delete-old-caches activation with `skipWaiting()`/`clients.claim()`, and
   stale-while-revalidate runtime caching for GET http(s) requests (FR-042/FR-043,
   NFR-001) (section 4g).
@@ -464,19 +472,20 @@ selection (FR-006).
 3. The five state fields (`File` metadata only — no audio data — plus `PlayRegion`, `Markers`, `PlaybackSpeed`, `WaitTime`) are serialized pretty-printed with 2-space indentation into a JSON blob and downloaded as `loop_player_session.json` via a temporary object URL and a programmatic anchor click; the URL is revoked afterwards (FR-035 AC1/AC2).
 4. If reading/encoding the audio fails, the export rejects and the failure is logged via `console.warn` — no dialog, no silent partial export (FR-035 AC4).
 
-**Import (FR-036/FR-037/FR-038):**
+**Import (FR-036/FR-037/FR-038/FR-051):**
 
-5. Selecting a `.json` file (`index.html:114`) triggers `DataModel.importFromJson(file)` (`src/LoopPlayer.ts:504-523`); on success the page is reloaded, on failure a German dialog shows `Fehler beim Importieren der JSON-Datei: <reason>`, and the input value is reset in `finally` either way (FR-038).
-6. Pipeline (`src/DataModel.ts:521-551`): no file → `Keine Datei übergeben.`; text read via `FileReader` (`Datei konnte nicht als Text gelesen werden.` / `Datei konnte nicht gelesen werden.` on failure); `JSON.parse` plus top-level object gate → `Ungültiges Session-Datei-Format.` (FR-037).
-7. `_extractImportedAudio` (`src/DataModel.ts:471-489`): only a string value starting with `data:` is decoded — `fetch(dataUrl)` → blob → IndexedDB (FR-036 AC4; the only `fetch` in app code, NFR-007). A decode failure aborts the import with `Die eingebettete Audiodatei konnte nicht geladen werden.` **before** any state merge, leaving the current state untouched.
-8. `_normalizeState(parsed, current)` merges the five fields — missing fields keep current values, every present field is normalized per NFR-006; if embedded audio exists but the session has no `File` metadata, minimal metadata (`name ""`, type from the decoded blob or `audio/*`, size, `lastModified 0`) is derived so the audio can be restored (FR-036).
-9. The merged state is saved to `localStorage`; the reload re-enters flow 4b, which restores the audio (from the imported blob), region, markers and settings — a self-contained session needs no prior audio load, an audio-less session requires loading the audio first (FR-036 AC1/AC2; documented in the usage section, FR-046).
+5. Selecting a `.json` file (`index.html:114`) opens an `askChoice` dialog (`src/LoopPlayer.ts:511-529`): `full` replaces the song and all session state, `settings` keeps the current song and `File` metadata and applies only region/markers/speed/wait (FR-051). Cancelling is a no-op; otherwise `DataModel.importFromJson(file, mode)` runs (`src/LoopPlayer.ts:530`).
+6. On success the page is reloaded; a German dialog shows `Fehler beim Importieren der JSON-Datei: <reason>` on failure; the input value is reset in `finally` on success, failure and cancellation (FR-037/FR-038).
+7. Pipeline (`src/DataModel.ts:525-545`): no file → `Keine Datei übergeben.`; text read via `FileReader` (`Datei konnte nicht als Text gelesen werden.` / `Datei konnte nicht gelesen werden.` on failure); `JSON.parse` plus top-level object gate → `Ungültiges Session-Datei-Format.` (FR-037).
+8. `_normalizeState(parsed, current)` normalizes the five fields — missing fields keep current values, every present field is normalized per NFR-006 (FR-036). In `settings` mode only `PlayRegion`, `Markers`, `PlaybackSpeed` and `WaitTime` are applied; `_extractImportedAudio` is never called and `File` stays untouched, so the current audio blob in IndexedDB survives (FR-036 AC3).
+9. In `full` mode, `_extractImportedAudio` (`src/DataModel.ts:471-489`) decodes only a string value starting with `data:` — `fetch(dataUrl)` → blob → IndexedDB (FR-036 AC5; the only `fetch` in app code, NFR-007). A decode failure aborts the import with `Die eingebettete Audiodatei konnte nicht geladen werden.` **before** any state merge, leaving the current state untouched. If embedded audio exists but the session has no `File` metadata, minimal metadata (`name ""`, type from the decoded blob or `audio/*`, size, `lastModified 0`) is derived so the audio can be restored (FR-036).
+10. The merged state is saved to `localStorage`; the reload re-enters flow 4b. A full import restores the newly stored audio, region (clamped/dropped), markers (filtered) and settings; a settings-only import restores the unchanged audio and applies the session's region/markers/settings to it. A self-contained full session needs no prior audio load, an audio-less full session requires loading the audio first (FR-036 AC1/AC2; documented in the usage section, FR-046).
 
 ### 4g. Service worker install & update flow
 
 1. `registerServiceWorker()` registers `./sw.js` when the browser supports Service Workers; registration failure is logged via `console.warn` and never fatal (FR-040, `src/main.ts:57-83,114`).
-2. **Install** (`public/sw.js:10-12`): the five core assets with stable names — `./`, `./region-handle.css`, `./manifest.webmanifest`, `./icons/icon-192.png`, `./icons/icon-512.png` — are pre-cached into `loopplayer-v3`, then `skipWaiting()` is called (FR-042). The hashed build outputs (JS bundle, bundled CSS, icon fonts) cannot be pre-cached (names unknown at authoring time) and enter the cache on first use instead (FR-043).
-3. **Activate** (`public/sw.js:14-20`): all caches other than `loopplayer-v3` are deleted and `clients.claim()` takes control of open pages, so a new version takes effect immediately after reload (FR-042 AC2).
+2. **Install** (`public/sw.js:10-12`): the five core assets with stable names — `./`, `./region-handle.css`, `./manifest.webmanifest`, `./icons/icon-192.png`, `./icons/icon-512.png` — are pre-cached into `loopplayer-v4`, then `skipWaiting()` is called (FR-042). The hashed build outputs (JS bundle, bundled CSS, icon fonts) cannot be pre-cached (names unknown at authoring time) and enter the cache on first use instead (FR-043).
+3. **Activate** (`public/sw.js:14-20`): all caches other than `loopplayer-v4` are deleted and `clients.claim()` takes control of open pages, so a new version takes effect immediately after reload (FR-042 AC2).
 4. **Runtime caching** (`public/sw.js:23-39`): all GET http(s) requests are served stale-while-revalidate — the cached response is returned immediately while a background network fetch refreshes the cache (`res.ok` or opaque responses are cached on first use); a network failure falls back to the cached copy. Because all third-party CSS is bundled, this covers only the app's own assets (FR-043, NFR-001).
 5. **Update detection** (`src/main.ts:64-78`): a waiting worker while a controller exists, or an installing worker reaching `installed` while a controller exists, triggers the banner; the very first installation (no previous controller) shows no banner (FR-041 AC3).
 6. The banner (`role="status"`, fixed at the bottom, German, added at most once — id guarded) offers `Neu laden`, which reloads the page so the waiting worker activates; with the stale-while-revalidate cache the updated assets may first need the background fetch to have refreshed the cache (FR-041, `src/main.ts:89-112`).
@@ -501,8 +510,8 @@ The persisted state (`localStorage` key `loopPlayer`) is exactly:
 }
 ```
 
-Types: `src/types.ts:29-66` (`StoredFileMeta`, `PlayRegionData`, `MarkerData`,
-`LoopPlayerData`, `AudioFile`); defaults: `src/DataModel.ts:28-34`. The audio
+Types: `src/types.ts:29-71` (`StoredFileMeta`, `PlayRegionData`, `MarkerData`,
+`LoopPlayerData`, `AudioFile`, `SessionImportMode`); defaults: `src/DataModel.ts:28-34`. The audio
 **blob** never enters this JSON — it lives only in IndexedDB (`loopPlayerDb` /
 `audioFiles` / `currentAudio`, FR-002); `AudioFile` (metadata + blob) exists only
 as the in-memory return shape of `DataModel.getFile()`. Session files additionally
@@ -556,7 +565,7 @@ at export time (FR-035/FR-036, OBS-12).
 
 All three are npm dependencies bundled into the build — **no CDN requests**
 (OBS-09/OBS-13, NFR-001/003/007). Versions and licenses are credited in the footer
-(`index.html:188-195`, FR-047).
+(`index.html:196-203`, FR-047).
 
 **Browser platform APIs** (no polyfills; evergreen browsers only, NFR-002):
 
@@ -580,20 +589,20 @@ All three are npm dependencies bundled into the build — **no CDN requests**
 | D1 | **Strict TypeScript as a build gate** (`tsc --noEmit` inside `npm run build` + `typecheck` script; strict flags, `tsconfig.json:8-15`) | A solo-maintained GUI app benefits most from compile-time integrity; combined with the runtime fail-fast DOM check (FR-050) this gives two integrity layers at zero runtime cost | Plain JS / looser tsconfig — rejected: no build gate, NFR-004 violated |
 | D2 | **Vite 7 with relative base `./`** (`vite.config.ts:4`) | The bundle is deployable from any subdirectory without reconfiguration (NFR-003 AC1); fast dev server on port 8080 (`vite.config.ts:5-8`) | Absolute base — rejected: breaks subdirectory deployments |
 | D3 | **ES2022 target, ES2023 + DOM lib, no down-transpilation** (`tsconfig.json:3-6`) | Musicians' desktop browsers are evergreen; ES2022 keeps the output lean and the SW/IndexedDB/Web Audio requirements explicit (NFR-002) | Legacy transpilation — rejected: NFR-002 explicitly excludes old browsers |
-| D4 | **Hand-written 39-line service worker** (pre-cache list + stale-while-revalidate + `skipWaiting`/`clients.claim`, versioned by the cache-name constant `loopplayer-v3`) | The asset surface is small and mostly stable-name; a hand-written SW is fully auditable and adds no dependency. Cache-name bumping on each release is the accepted cost | `vite-plugin-pwa` / Workbox — rejected as speculative complexity for a 6-asset app; generated precache manifests would automate the hashed-asset gap but add a build dependency |
+| D4 | **Hand-written 39-line service worker** (pre-cache list + stale-while-revalidate + `skipWaiting`/`clients.claim`, versioned by the cache-name constant `loopplayer-v4`) | The asset surface is small and mostly stable-name; a hand-written SW is fully auditable and adds no dependency. Cache-name bumping on each release is the accepted cost | `vite-plugin-pwa` / Workbox — rejected as speculative complexity for a 6-asset app; generated precache manifests would automate the hashed-asset gap but add a build dependency |
 | D5 | **All third-party CSS bundled via npm imports, no CDN** | Offline capability (NFR-001), privacy/no third-party requests (NFR-007), deterministic builds (NFR-003); resolves OBS-09/OBS-13 | CDN `<link>` tags — rejected: breaks offline after first load and adds third-party requests |
 | D6 | **Client-only, no backend; localStorage + IndexedDB as the only stores** | Privacy by construction (NFR-007): user audio never leaves the device; simplest architecture that meets the requirement | Backend/account storage — out of scope per `doc/requirements.md` section 1 |
-| D7 | **Native `<dialog>`-based prompt/message helpers** | Accessibility (focus trapping, FR-049/NFR-009), German-styled dialogs (NFR-008), resolves OBS-01; zero dependencies | `window.prompt`/`alert` — rejected (OBS-01); a modal library — rejected as unnecessary dependency |
+| D7 | **Native `<dialog>`-based prompt/message/choice helpers** | Accessibility (focus trapping, FR-049/FR-051/NFR-009), German-styled dialogs (NFR-008), resolves OBS-01; zero dependencies | `window.prompt`/`alert`/`confirm` — rejected (OBS-01); a modal library — rejected as unnecessary dependency |
 | D8 | **Manual composition via a `Context` service locator** | Five modules do not justify a DI framework; the composition root makes the creation order (DataModel → WaveSurfer → RegionsManager → LoopPlayer) explicit and testable | DI container / framework (React/Vue/etc.) — rejected: speculative complexity for a single-view app |
 | D9 | **Bootstrap CSS-only** | Layout/styling utility without JS payload; all interactive behavior is owned by the app's controllers | Bootstrap JS bundle — rejected: unused functionality |
 | D10 | **DataModel as the single persistence gateway** (rule 2, section 3.2) | Centralizes robustness (NFR-005) and shape tolerance (NFR-006), keeps controllers storage-agnostic and the normalizers unit-testable | Scattered storage access — rejected: untestable and fragile |
-| D11 | **Page reload as the import application mechanism** (FR-036) | Reuses the entire, already-implemented startup restore path (flow 4b) instead of duplicating live-state patching in the UI | Live in-place application of imported state — rejected: would need a second state-propagation path through all controllers for no user-visible benefit |
+| D11 | **Page reload as the import application mechanism for both import modes** (FR-036/FR-051) | Reuses the entire, already-implemented startup restore path (flow 4b) for full replacement and for settings-only overlay (current blob survives, region/markers are re-clamped to its duration) instead of duplicating live-state patching in the UI | Live in-place application of imported state — rejected: would need a second state-propagation path through all controllers for no user-visible benefit |
 
 ### 7.2 Constraints from the non-functional requirements
 
 | NFR | Architectural consequence |
 |---|---|
-| **NFR-001** — offline after first visit | Service worker pre-cache + SWR (section 4g), bundled CSS/fonts (D5), audio from IndexedDB (FR-002). First-visit offline use is impossible and documented as a limitation (also stated in the usage section, `index.html:184-186`) |
+| **NFR-001** — offline after first visit | Service worker pre-cache + SWR (section 4g), bundled CSS/fonts (D5), audio from IndexedDB (FR-002). First-visit offline use is impossible and documented as a limitation (also stated in the usage section, `index.html:190-192`) |
 | **NFR-002** — ES2022 baseline, modern browsers | `tsconfig.json:3-6`; service worker/IndexedDB/Web Audio required; no legacy fallbacks |
 | **NFR-003** — Vite bundle, relative base, port 8080 | `vite.config.ts`; npm scripts (`package.json:6-13`); build output includes bundled CSS and icon font files |
 | **NFR-004** — strict TS build gate | `tsc --noEmit` in `build` and `typecheck`; strict flag set; enforced again in CI |
@@ -649,22 +658,23 @@ element(s) that realize it. (The inverse mapping, code → requirements, is in
 | FR-033 | Loop wrap path bypasses the countdown (`src/LoopPlayer.ts:529-538,572-574`) |
 | FR-034 | Wait-time restore at startup (`src/main.ts:49`) and on audio-ready (`src/LoopPlayer.ts:194-196`) |
 | FR-035 | `DataModel.exportToJson` + optional base64 `Audio` (`src/DataModel.ts:496-511`); trigger + warn on failure (`src/LoopPlayer.ts:492-496`); button (`index.html:116-119`) |
-| FR-036 | `LoopPlayer._onImportJson` + reload (`src/LoopPlayer.ts:504-523`); `DataModel.importFromJson` + `_extractImportedAudio` data:-URL-only decode + metadata derivation (`src/DataModel.ts:471-551`); input (`index.html:114`) |
-| FR-037 | German import error messages (`src/DataModel.ts:279-298,484-488,521-537`) + dialog (`src/LoopPlayer.ts:514-518`) |
-| FR-038 | Import input reset in `finally` (`src/LoopPlayer.ts:520-522`) |
-| FR-039 | Window keydown handler with `!e.repeat`, `preventDefault`, editable exemption (`src/LoopPlayer.ts:257-285`); docs (`index.html:178-183`) |
+| FR-036 | `LoopPlayer._onImportJson` + reload (`src/LoopPlayer.ts:505-540`); `DataModel.importFromJson` with full/settings modes + `_extractImportedAudio` data:-URL-only decode + metadata derivation (`src/DataModel.ts:471-568`); input (`index.html:114`) |
+| FR-037 | German import error messages (`src/DataModel.ts:279-298,484-488,525-545`) + dialog (`src/LoopPlayer.ts:533-537`) |
+| FR-038 | Import input reset in `finally`, also on cancellation (`src/LoopPlayer.ts:537-539`) |
+| FR-039 | Window keydown handler with `!e.repeat`, `preventDefault`, editable exemption (`src/LoopPlayer.ts:257-285`); docs (`index.html:184-189`) |
 | FR-040 | Service worker registration (`src/main.ts:57-83,114`; `public/sw.js`) |
 | FR-041 | Update detection + German banner (`src/main.ts:64-78,89-112`); banner styles (`index.html:91-105`) |
 | FR-042 | SW install pre-cache + activate cleanup (`public/sw.js:1-20`) |
 | FR-043 | SW stale-while-revalidate fetch handler (`public/sw.js:22-39`) |
 | FR-044 | PWA manifest (`public/manifest.webmanifest:1-15`) + HTML links/theme color (`index.html:7-10`) |
 | FR-045 | German UI strings across `index.html`, `src/LoopPlayer.ts`, `src/RegionsManager.ts`, `src/dialogs.ts`, `src/DataModel.ts`, `src/main.ts` |
-| FR-046 | `Bedienungsanleitung` section (`index.html:164-186`) |
-| FR-047 | Credits footer with versions/licenses + bundling note (`index.html:188-195`) |
+| FR-046 | `Bedienungsanleitung` section (`index.html:166-192`) |
+| FR-047 | Credits footer with versions/licenses + bundling note (`index.html:196-203`) |
 | FR-048 | Enlarged region handles (`public/region-handle.css:2-10`) |
-| FR-049 | `askText`/`showMessage` modal helpers + `dialog.lp-dialog` styles (`src/dialogs.ts:1-140`; `index.html:61-89`) |
+| FR-049 | `askText`/`askChoice`/`showMessage` modal helpers + `dialog.lp-dialog` styles (`src/dialogs.ts:1-205`; `index.html:61-89`) |
 | FR-050 | `getRequiredElement` fail-fast lookup over all 15 elements (`src/main.ts:13-37`) |
-| NFR-001 | SW pre-cache + SWR (`public/sw.js`); IndexedDB audio (`src/DataModel.ts:239-274`); bundled CSS (`src/main.ts:1-2`); documented first-visit limitation (`index.html:184-186`) |
+| FR-051 | Import mode choice: `askChoice` call (`src/LoopPlayer.ts:511-530`), `DialogChoice`/`SessionImportMode` (`src/dialogs.ts:124-192`; `src/types.ts:71`), settings-only branch (`src/DataModel.ts:546-553`) |
+| NFR-001 | SW pre-cache + SWR (`public/sw.js`); IndexedDB audio (`src/DataModel.ts:239-274`); bundled CSS (`src/main.ts:1-2`); documented first-visit limitation (`index.html:190-192`) |
 | NFR-002 | ES2022 target / ES2023+DOM lib (`tsconfig.json:3-6`); browser API requirements |
 | NFR-003 | Vite config (`vite.config.ts`); npm scripts (`package.json:6-13`) |
 | NFR-004 | Strict TS flags + build gate (`tsconfig.json:8-15`; `package.json:8,10`) |
@@ -684,7 +694,7 @@ element(s) that realize it. (The inverse mapping, code → requirements, is in
 1. **First-visit offline gap (NFR-001).** The service worker can only cache assets
    once installed, so a first-ever visit without network cannot yield a fully
    working app; there are no external fallbacks (D5). Documented in the usage
-   section (`index.html:184-186`).
+   section (`index.html:190-192`).
 2. **Waveform manipulation is mouse-only (NFR-009, OBS-11).** Regions and markers
    have no keyboard operation and no ARIA roles/labels; the waveform widget is
    delegated to wavesurfer.js. Accepted and documented; not scheduled.
@@ -716,7 +726,7 @@ element(s) that realize it. (The inverse mapping, code → requirements, is in
    a hypothetical neither-case hang would retain the URL until GC.
 4. **Session files can be large.** Self-contained sessions embed the audio as
    base64 (~1.37× the blob size). Accepted for portability (OBS-12 decision).
-5. **Manual cache-version bumping.** The SW cache name `loopplayer-v3`
+5. **Manual cache-version bumping.** The SW cache name `loopplayer-v4`
    (`public/sw.js:1`) must be bumped by hand on each service worker change;
    forgetting the bump leaves clients on the old cache (mitigated by the
    stale-while-revalidate runtime cache, which still refreshes assets when

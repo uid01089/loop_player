@@ -66,6 +66,11 @@ export interface LoopPlayerData {
 export type AudioFile = StoredFileMeta & { blob: Blob };
 
 /**
+ * Scope of a session import: replace everything or apply settings only.
+ */
+export type SessionImportMode = "full" | "settings";
+
+/**
  * Type guard that checks whether a value is a non-null object.
  *
  * @param value - The value to check.

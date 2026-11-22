@@ -82,7 +82,7 @@ exists, create the player, and register the service worker with the update banne
 (FR-028/FR-034/FR-040/FR-041/FR-050).
 
 **Public exports.** None — `main.ts` is a side-effectful entry module bundled by
-Vite (`index.html:198`).
+Vite (`index.html:107`).
 
 **Module-level side effects and order** (top-to-bottom):
 
@@ -202,7 +202,7 @@ singletons.
 
 **Event wiring.** None.
 
-### 2.3 `src/LoopPlayer.ts` — Main controller (661 lines)
+### 2.3 `src/LoopPlayer.ts` — Main controller (678 lines)
 
 **Responsibility.** Main controller: owns all GUI event listeners and WaveSurfer
 playback events, audio loading with object-URL lifecycle, the startup/audio-ready
@@ -472,18 +472,24 @@ Session-Datei fehlgeschlagen.", err))` — an export failure is logged, never a
 dialog, and never a silent partial export (492-496, FR-035 AC4).
 
 ```ts
-private _onImportJson(e: Event): void
+private async _onImportJson(e: Event): Promise<void>
 ```
-FR-036/FR-037/FR-038. Reads `input.files?.[0]`; no file → return. Then the
-promise chain (`src/LoopPlayer.ts:504-523`):
+FR-036/FR-037/FR-038/FR-051. Reads `input.files?.[0]`; no file → return. The
+handler is `async` and wraps the whole flow in `try/catch/finally`
+(`src/LoopPlayer.ts:505-540`):
 
-- success → `location.reload()` (512) — the import is applied by re-entering the
+- `await askChoice<SessionImportMode>(...)` (511-529) shows the German choice
+  dialog with the two options `full` ("Komplett importieren") and `settings`
+  ("Nur Einstellungen übernehmen"); `null` (Abbrechen/Escape) → return without
+  importing or reloading (FR-051 AC3);
+- `await dataModel.importFromJson(file, mode)` (530) applies the chosen scope;
+- success → `location.reload()` (531) — the import is applied by re-entering the
   startup restore path (§4.1);
 - rejection → `showMessage("Fehler beim Importieren der JSON-Datei: " + (err
-  instanceof Error ? err.message : String(err)))` (515-518) — all DataModel
+  instanceof Error ? err.message : String(err)))` (533-537) — all DataModel
   rejection messages are German (FR-037);
-- `finally` → `input.value = ""` (520-522) — reset on success **and** failure, so
-  re-selecting the same file re-triggers the import (FR-038).
+- `finally` → `input.value = ""` (537-539) — reset on success, failure **and**
+  cancellation, so re-selecting the same file re-triggers the import (FR-038).
 
 ```ts
 private _onTimeUpdate(): void
@@ -632,7 +638,7 @@ calls `_init()`.
   a full snapshot after every change, which keeps list and waveform trivially
   consistent for the small marker counts this app targets (FR-025).
 
-### 2.5 `src/DataModel.ts` — Persistence gateway (552 lines)
+### 2.5 `src/DataModel.ts` — Persistence gateway (570 lines)
 
 **Responsibility.** Single persistence gateway: holds the in-memory state,
 normalizes everything that enters it, and is the only module that touches
@@ -733,11 +739,13 @@ iterates it while `addMarkerAtCurrentPosition` replaces the stored list via
 **Session export** — `exportToJson(): Promise<void>` (FR-035), detailed in §4.9
 (496-511).
 
-**Session import** — `importFromJson(file: File | null): Promise<LoopPlayerData>`
-plus `_extractImportedAudio(parsed: Record<string, unknown>): Promise<Blob | null>`,
-detailed in §4.9 (471-489, 521-551).
+**Session import** — `importFromJson(file: File | null, mode: SessionImportMode =
+"full"): Promise<LoopPlayerData>` plus
+`_extractImportedAudio(parsed: Record<string, unknown>): Promise<Blob | null>`,
+detailed in §4.9 (471-489, 525-569). In `settings` mode `_extractImportedAudio`
+is skipped and `File` from the session is not applied.
 
-### 2.6 `src/types.ts` — Shared types (76 lines)
+### 2.6 `src/types.ts` — Shared types (81 lines)
 
 **Responsibility.** The shared state model, the GUI element record, and the
 `isRecord` type guard used by the normalization gate (NFR-006). Imports nothing.
@@ -790,7 +798,9 @@ export interface LoopPlayerData {       // src/types.ts:55-61 — the persisted 
 
 export type AudioFile = StoredFileMeta & { blob: Blob };  // src/types.ts:66 — in-memory only, never persisted
 
-export function isRecord(value: unknown): value is Record<string, unknown>  // src/types.ts:74-76
+export type SessionImportMode = "full" | "settings";      // src/types.ts:71 — FR-051
+
+export function isRecord(value: unknown): value is Record<string, unknown>  // src/types.ts:79-81
 ```
 
 `isRecord` is `typeof value === "object" && value !== null` — deliberately lenient
@@ -824,7 +834,7 @@ export function clampWaitTime(seconds: number): number   // src/utils.ts:36-38
 `Math.min(10, Math.max(0, seconds))` — bounds to `[0, 10]` (FR-030/FR-031); same
 finite-input assumption.
 
-### 2.8 `src/dialogs.ts` — Dialog helpers (140 lines)
+### 2.8 `src/dialogs.ts` — Dialog helpers (205 lines)
 
 **Responsibility.** Accessible native `<dialog>`-based replacements for
 `window.prompt()`/`window.alert()` (OBS-01, FR-049, NFR-008/009). No imports; no
@@ -855,7 +865,21 @@ export async function showMessage(message: string): Promise<void>
 ```
 Builds a `p.lp-dialog-message.mb-0` with the message and one `OK` submit button
 (`btn-primary`); resolves (undefined) when the dialog is closed (FR-049 AC2)
-(`src/dialogs.ts:129-140`).
+(`src/dialogs.ts:194-205`).
+
+```ts
+export interface DialogChoice<T extends string> { value: T; label: string; description: string }
+export async function askChoice<T extends string>(
+  message: string,
+  choices: readonly DialogChoice<T>[],
+): Promise<T | null>
+```
+FR-051. Builds a `div` with the German prompt and a `ul.small.text-muted` listing
+each `label: description`, then one `btn-outline-primary` submit button per choice
+plus `Abbrechen` (`type="button"`) (`src/dialogs.ts:124-192`). Each choice button's
+click handler stores its `value` in a result holder object (avoiding control-flow
+narrowing across `await`); `showDialog` focuses `Abbrechen` first, so Enter cannot
+accidentally trigger the destructive option. Cancel/Escape resolves `null`.
 
 **Internal helpers (not exported).**
 
@@ -1203,7 +1227,7 @@ Countdown display element: `#waitCountdown`, `aria-live="polite"`
 5. **Clear on new file** (§4.2 step 4): all markers removed from waveform and
    persisted state (FR-006).
 
-### 4.9 Session export & import (architecture flow 4f) — FR-035–FR-038
+### 4.9 Session export & import (architecture flow 4f) — FR-035–FR-038, FR-051
 
 **Export** (`DataModel.exportToJson`, `src/DataModel.ts:496-511`; triggered by
 `_onExportJson`, 492-496):
@@ -1222,51 +1246,58 @@ Countdown display element: `#waitCountdown`, `aria-live="polite"`
    `_onExportJson` logs `console.warn` — no dialog, no silent partial export
    (FR-035 AC4).
 
-**Import** (`DataModel.importFromJson`, `src/DataModel.ts:521-551`; triggered by
-`_onImportJson`, `src/LoopPlayer.ts:504-523`):
+**Import** (`DataModel.importFromJson`, `src/DataModel.ts:525-569`; triggered by
+`_onImportJson`, `src/LoopPlayer.ts:505-540`):
 
-1. `!file` → reject `Error("Keine Datei übergeben.")` (FR-037).
-2. `_readFileAsText(file)` — failures reject with
+1. `_onImportJson` first awaits `askChoice<SessionImportMode>` with the two
+   options `full` and `settings` (FR-051). Cancelling returns without calling the
+   DataModel and without a reload; otherwise the chosen mode is passed to
+   `importFromJson(file, mode)`.
+2. `!file` → reject `Error("Keine Datei übergeben.")` (FR-037).
+3. `_readFileAsText(file)` — failures reject with
    `Datei konnte nicht als Text gelesen werden.` / `Datei konnte nicht gelesen werden.`
    (FR-037).
-3. `JSON.parse` in try/catch and an `isRecord` gate — malformed JSON or a
+4. `JSON.parse` in try/catch and an `isRecord` gate — malformed JSON or a
    top-level non-object rejects with `Ungültiges Session-Datei-Format.`
-   (FR-036 AC3 / FR-037 AC1).
-4. `_extractImportedAudio(parsed)` **before any state merge**: only a string
-   value starting with `data:` is decoded — `fetch(dataUrl)` → `blob` →
-   `_putAudioBlob` (the only `fetch` call in application code; a non-`data:`
-   `Audio` value such as `https://…` is ignored without any network access,
-   FR-036 AC4, NFR-007). A decode failure rejects with
-   `Die eingebettete Audiodatei konnte nicht geladen werden.`, aborting the
-   import **before** the merge, so the current state stays untouched (FR-037).
-5. `this.data = this._normalizeState(parsed, this.data)` — merge with
-   normalization: missing fields keep current values, present fields are
-   validated/clamped per §3.3 (FR-036, NFR-006).
-6. Minimal metadata derivation: `if (audioBlob && !this.data.File)` →
-   `File = { name: "", type: audioBlob.type || "audio/*", size: audioBlob.size,
-   lastModified: 0 }` — an audio-only session becomes restorable (FR-036 AC2).
-   If the session carries its own valid `File`, it wins; if `File` was present
-   but invalid (normalized to `null`), the derivation also applies.
-7. `saveToLocalStorage()` and resolve with the merged state (549-550).
-8. Back in `_onImportJson`: success → `location.reload()`; the reload re-enters
-   the startup restore path (§4.1), which restores audio (from the freshly
-   stored blob), region (clamped, dropped when clamping leaves it empty, stale
-   persisted entry wiped),
-   markers (filtered) and settings — a
-   self-contained session needs no prior audio load; an audio-less session
-   requires loading the audio first (FR-036 AC1/AC2; documented in the usage
-   section, FR-046).
-9. `finally` → `input.value = ""` on success and failure (FR-038).
+   (FR-036 AC4 / FR-037 AC1).
+5. `const imported = this._normalizeState(parsed, this.data)` — normalize
+   missing fields from the current state and validate/clamp present fields per
+   §3.3 (FR-036, NFR-006). This happens in both modes; `imported.File` is only
+   consumed by `full`.
+6. **Mode `full`**: `_extractImportedAudio(parsed)` runs after normalization but
+   before the state replacement: only a string value starting with `data:` is
+   decoded — `fetch(dataUrl)` → `blob` → `_putAudioBlob` (the only `fetch` call
+   in application code; a non-`data:` `Audio` value such as `https://…` is
+   ignored without any network access, FR-036 AC5, NFR-007). A decode failure
+   rejects with `Die eingebettete Audiodatei konnte nicht geladen werden.` and
+   `this.data` is still untouched (FR-037). Then `this.data = imported` applies
+   all five fields, and minimal metadata derivation
+   (`audioBlob && !this.data.File` → `{ name: "", type: blob.type || "audio/*",
+   size, lastModified: 0 }`) makes an audio-only session restorable (FR-036 AC2).
+7. **Mode `settings`**: `_extractImportedAudio` is never called (no fetch, no
+   IndexedDB write), and `File` stays as it is. Only `PlayRegion`, `Markers`,
+   `PlaybackSpeed` and `WaitTime` are copied from `imported` into `this.data`
+   (FR-036 AC3, FR-051 AC2).
+8. `saveToLocalStorage()` and resolve with the merged state.
+9. Back in `_onImportJson`: success → `location.reload()`; the reload re-enters
+   the startup restore path (§4.1). A full import restores the newly stored
+   blob, region (clamped, dropped when clamping leaves it empty, stale persisted
+   entry wiped), markers (filtered) and settings; a settings-only import reloads
+   the unchanged blob/metadata and applies the session's region/markers/settings
+   to it. A self-contained full session needs no prior audio load; an audio-less
+   full session requires loading the audio first (FR-036 AC1/AC2; documented in
+   the usage section, FR-046).
+10. `finally` → `input.value = ""` on success, failure and cancellation (FR-038).
 
 **Complete FR-037 message inventory** (exact strings, all German, shown via
 `showMessage` as `Fehler beim Importieren der JSON-Datei: <reason>`):
 
 | Reason string | Raised at |
 |---|---|
-| `Keine Datei übergeben.` | `importFromJson` no-file guard (`src/DataModel.ts:523`) |
+| `Keine Datei übergeben.` | `importFromJson` no-file guard (`src/DataModel.ts:530`) |
 | `Datei konnte nicht als Text gelesen werden.` | `_readFileAsText` non-string result (`src/DataModel.ts:286`) |
 | `Datei konnte nicht gelesen werden.` | `_readFileAsText` reader error (`src/DataModel.ts:293`) |
-| `Ungültiges Session-Datei-Format.` | `JSON.parse` failure (`src/DataModel.ts:532`) and non-object top level (`src/DataModel.ts:535`) |
+| `Ungültiges Session-Datei-Format.` | `JSON.parse` failure (`src/DataModel.ts:539`) and non-object top level (`src/DataModel.ts:542`) |
 | `Die eingebettete Audiodatei konnte nicht geladen werden.` | `_extractImportedAudio` catch (`src/DataModel.ts:485-487`) |
 
 ### 4.10 Keyboard shortcuts (FR-039, OBS-02)
@@ -1283,19 +1314,19 @@ Window-level `keydown` (`_onKeyDown`, `src/LoopPlayer.ts:270-285`):
 
 `!e.repeat` makes held keys fire once; dispatching real `.click()`s guarantees
 shortcut and button behavior cannot diverge. Documented in the usage section
-(`index.html:178-183`).
+(`index.html:184-189`).
 
 ### 4.11 Service worker install & update flow (architecture flow 4g) — FR-040–FR-043, NFR-001
 
-`public/sw.js` (39 lines, hand-written, cache constant `loopplayer-v3`):
+`public/sw.js` (39 lines, hand-written, cache constant `loopplayer-v4`):
 
 1. **Install** (10-12): pre-cache the five stable-name core assets — `./`,
    `./region-handle.css`, `./manifest.webmanifest`, `./icons/icon-192.png`,
-   `./icons/icon-512.png` — into `loopplayer-v3`, then `skipWaiting()`
+   `./icons/icon-512.png` — into `loopplayer-v4`, then `skipWaiting()`
    (FR-042). The hashed build outputs (JS bundle, bundled CSS, icon fonts) have
    unknown names at authoring time and enter the cache on first use (FR-043).
 2. **Activate** (14-20): delete every cache whose name differs from
-   `loopplayer-v3`, then `clients.claim()` — a new version takes effect after
+   `loopplayer-v4`, then `clients.claim()` — a new version takes effect after
    reload (FR-042 AC2). The cache name must be bumped by hand on SW changes
    (accepted cost, architecture §9.2.5).
 3. **Fetch** (23-39): GET requests with `http…` URLs only; stale-while-revalidate
@@ -1309,7 +1340,7 @@ shortcut and button behavior cannot diverge. Documented in the usage section
 
 Offline model (NFR-001): after one full online visit, the shell and bundled
 assets come from the SW cache and the audio from IndexedDB; the first-ever visit
-requires network (documented limitation, `index.html:184-186`).
+requires network (documented limitation, `index.html:190-192`).
 
 ---
 
@@ -1367,7 +1398,7 @@ are German.
 ## 6. UI & accessibility patterns
 
 **Live regions** (`aria-live="polite"`, NFR-009): `#loadedFileName`
-(`index.html:113`, FR-005), `#regionTimes` (`index.html:160`, FR-020),
+(`index.html:113`, FR-005), `#regionTimes` (`index.html:161`, FR-020),
 `#waitCountdown` (`index.html:156`, FR-031). All three are updated as complete
 text assignments so screen readers announce a coherent phrase.
 
@@ -1395,7 +1426,7 @@ Accepted and documented (usage section and `doc/architecture.md` §9.1); not
 scheduled for change.
 
 **German UI (FR-045):** `html lang="de"` (`index.html:2`), all visible labels,
-the usage section (`index.html:164-186`), the credits footer (188-195), and
+the usage section (`index.html:166-192`), the credits footer (196-203), and
 every dialog/label/error string in the modules are German (inventories in §4.9
 and §5).
 
@@ -1424,7 +1455,7 @@ regressions here would corrupt every consumer.
 - `clampWaitTime`: identity incl. fractional `4.7`, `-3 → 0`, `20 → 10`
   (FR-030/FR-031 clamping).
 
-### 7.2 `src/dialogs.test.ts` (53 lines, 4 tests)
+### 7.2 `src/dialogs.test.ts` (84 lines, 6 tests)
 
 Covers the FR-049 helper contracts **why**: the promise semantics (`string |
 null`) and DOM cleanup are the observable contract every call site depends on;
@@ -1437,9 +1468,12 @@ code paths (no mocking of the module).
   behavior all call sites rely on.
 - The dialog element is removed from the DOM after closing — FR-049 AC4.
 - `showMessage` resolves (undefined) when OK is pressed — FR-049 AC2.
+- `askChoice` resolves the clicked option's value and removes the dialog —
+  FR-051 AC1/FR-049 AC3; cancelling resolves `null` with no state effect —
+  FR-051 AC3.
 - `afterEach` clears `document.body` so tests are order-independent.
 
-### 7.3 `src/DataModel.test.ts` (311 lines, 20 tests)
+### 7.3 `src/DataModel.test.ts` (372 lines, 22 tests)
 
 Covers the defensive core — normalization for **both** load paths (NFR-006,
 OBS-08) — **why**: the DataModel is the single persistence gateway; its
@@ -1469,7 +1503,7 @@ fully unit-testable without a browser audio stack.
 - Unknown top-level fields (`Extra: "x"`) are dropped from the loaded state —
   §3.3 item 2.
 
-`importFromJson` (10 tests):
+`importFromJson` (12 tests):
 
 - Valid session merges and is persisted to localStorage (round-trip check).
 - Missing fields keep current values (import merge).
@@ -1485,6 +1519,12 @@ fully unit-testable without a browser audio stack.
   `{ name: "", type: "audio/mpeg", size, lastModified: 0 }` — FR-036 AC2.
 - Undecodable embedded audio (rejecting `fetch`) rejects with
   `Die eingebettete Audiodatei konnte nicht geladen werden.`.
+- `settings` mode applies the session's region/markers/speed/wait while keeping
+  the current `File` metadata and ignoring embedded audio: both `fetch` and
+  `_putAudioBlob` spies must stay unused, and the persisted state matches —
+  FR-036 AC3, FR-051 AC2.
+- `settings` mode keeps current values for fields missing from the session
+  (merge semantics, now also for `File`) — NFR-006.
 
 Testing technique notes: private state is read through a single typed cast
 helper (`stateOf`, `src/DataModel.test.ts:17-19`) instead of widening the
@@ -1524,7 +1564,7 @@ Architecture-level decisions D1–D11 are recorded in `doc/architecture.md`
 | DE-10 | **Duplicated `regionToPlay` reference** (`LoopPlayer` + `RegionsManager`, §2.3) | Looping logic and waveform widget ownership stay decoupled; kept in sync by creation return value + explicit clears (architecture §3.2 rule 7) — documented maintainability hotspot | A single owner with an accessor — possible future refactor, not required today |
 | DE-11 | **Redundant second `loadFromLocalStorage()` at startup** (§4.1 step 5) | `_loadAudioFromStorage` re-reads to stay self-contained; normalization is idempotent for valid data, so it is harmless (architecture §9.2.2) | Threading loaded state through `createLoopPlayer` — rejected: couples the composition root to state details |
 | DE-12 | **English storage warnings, German user-facing strings** (§5) | NFR-008 scopes German to user-facing feedback; console diagnostics for developers stay English in DataModel | German console warnings — cosmetic only |
-| DE-13 | **No startup `console.log`** (design-stage change, §10) | OBS-05 resolution: all debug `console.log` statements removed from production paths; the hint text remains visibly rendered at `index.html:162`, so the console copy served no user | Keeping the hint log — rejected: contradicts the resolved OBS-05 and duplicates on-page text |
+| DE-13 | **No startup `console.log`** (design-stage change, §10) | OBS-05 resolution: all debug `console.log` statements removed from production paths; the hint text remains visibly rendered at `index.html:163`, so the console copy served no user | Keeping the hint log — rejected: contradicts the resolved OBS-05 and duplicates on-page text |
 
 ---
 
@@ -1585,12 +1625,12 @@ are cited where a requirement is realized by the static shell or tooling.
 | `DataModel.setFile/getFile` (§2.5) | FR-002, FR-003, FR-004 |
 | `DataModel` region/marker/speed/wait accessors (§2.5) | state model backing FR-018, FR-024, FR-025, FR-027, FR-030 |
 | `DataModel.exportToJson` (§4.9) | FR-035, NFR-007 |
-| `DataModel.importFromJson` + `_extractImportedAudio` (§4.9) | FR-036, FR-037, NFR-006, NFR-007 (OBS-12) |
-| `types.ts` state model + `isRecord` (§2.6, §3) | FR-002, FR-003, FR-025, FR-036, NFR-006 |
+| `DataModel.importFromJson` + `_extractImportedAudio` (§4.9) | FR-036, FR-037, FR-051, NFR-006, NFR-007 (OBS-12) |
+| `types.ts` state model + `SessionImportMode` + `isRecord` (§2.6, §3) | FR-002, FR-003, FR-025, FR-036, FR-051, NFR-006 |
 | `utils.formatTime` (§2.7) | FR-020 |
 | `utils.clampSpeed` (§2.7) | FR-027 |
 | `utils.clampWaitTime` (§2.7) | FR-030, FR-031 |
-| `dialogs.askText/showMessage` + internals (§2.8) | FR-016, FR-021, FR-023, FR-037, FR-049, NFR-008, NFR-009 (OBS-01) |
+| `dialogs.askText/askChoice/showMessage` + internals (§2.8) | FR-016, FR-021, FR-023, FR-037, FR-049, FR-051, NFR-008, NFR-009 (OBS-01) |
 | `index.html` markup/styles (§2.1 element map, §6) | FR-001, FR-005, FR-008, FR-010, FR-015, FR-016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (styles), FR-045, NFR-009 |
 | `public/sw.js` (§4.11) | FR-042, FR-043, NFR-001 |
 | `public/manifest.webmanifest` + HTML links (§4.11) | FR-044 |
@@ -1599,14 +1639,14 @@ are cited where a requirement is realized by the static shell or tooling.
 | `vite.config.ts` base/dev server (§1.2) | NFR-003 |
 | `package.json` scripts/deps (§7) | NFR-003, NFR-004, NFR-010 |
 | `src/utils.test.ts` (§7.1) | NFR-010 (pure helpers) |
-| `src/dialogs.test.ts` (§7.2) | NFR-010, FR-049 contracts |
-| `src/DataModel.test.ts` (§7.3) | NFR-010, NFR-006, NFR-005, FR-036/037 contracts |
+| `src/dialogs.test.ts` (§7.2) | NFR-010, FR-049/FR-051 contracts |
+| `src/DataModel.test.ts` (§7.3) | NFR-010, NFR-006, NFR-005, FR-036/037/051 contracts |
 | `.forgejo/workflows/ci.yml` (§7.4) | NFR-010 |
 | Module split + JSDoc + Prettier (`npm run format`) (§1.2, §2) | NFR-010 |
 | Waveform mouse-only limitation (§6) | NFR-009 documented constraint (OBS-11) |
 | First-visit offline limitation (§4.11) | NFR-001 documented constraint |
 
-**Coverage check:** FR-001–FR-050 and NFR-001–NFR-010 are each mapped at least
+**Coverage check:** FR-001–FR-051 and NFR-001–NFR-010 are each mapped at least
 once above (FR-045/FR-046/FR-047 via the `index.html` row; NFR-002/003/004 via
 the tooling rows; NFR-005/006 via the DataModel rows; NFR-007 via the
 export/import and bundling rows; NFR-008/009 via the dialogs/markup rows;
@@ -1631,7 +1671,7 @@ Changes applied while writing this document (both verified with
    `_init()` contradicted the resolved OBS-05 ("all debug `console.log`
    statements were removed from production paths; `console.warn` inside catch
    blocks kept") and duplicated the hint that is visibly rendered at
-   `index.html:162`. `src/LoopPlayer.ts` became 642 lines at that point; all
+   `index.html:163`. `src/LoopPlayer.ts` became 642 lines at that point; all
    LoopPlayer line references in this document were re-verified against the
    final code after the review-fix round below (657 lines).
 
@@ -1691,6 +1731,17 @@ with `npm run typecheck && npm run build && npm run test` — typecheck ✓, bui
     lines; all LoopPlayer line citations in this document were re-verified
     against the final 661-line file (verified with `npm run typecheck && npm run
     build && npm run test` — typecheck ✓, build ✓, 35/35 tests ✓).
+12. **Import mode choice (FR-051, 2026-11-22):** `_onImportJson` now asks via
+    `askChoice` whether to replace the current song or only apply the session's
+    region/markers/settings; `DataModel.importFromJson` accepts a
+    `SessionImportMode` and skips `_extractImportedAudio` and `File` replacement
+    in `settings` mode. Added `askChoice`, four unit tests and the `SessionImportMode`
+    type. File sizes: `LoopPlayer.ts` 678, `DataModel.ts` 570, `dialogs.ts` 205,
+    `types.ts` 81 lines (verified with `npm run typecheck && npm run build &&
+    npm test` — build ✓, 39/39 tests ✓, Prettier ✓). The missing source
+    `index.html` and `public/*` assets were restored from `dist/index.html` and
+    the tracked build outputs; the service-worker cache name was bumped to
+    `loopplayer-v4` so cached clients drop the old hashed bundle.
 
 Known drift recorded during the review — resolved on 2026-10-17:
 

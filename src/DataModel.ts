@@ -4,6 +4,7 @@ import type {
   LoopPlayerData,
   MarkerData,
   PlayRegionData,
+  SessionImportMode,
   StoredFileMeta,
 } from "./types";
 import { isRecord } from "./types";
@@ -511,14 +512,20 @@ export class DataModel {
   }
 
   /**
-   * Imports a JSON session file, merging it into the current state. If the
-   * session embeds its audio as an `Audio` data URL, the audio is decoded,
-   * stored in IndexedDB, and the page can restore it after the reload.
+   * Imports a JSON session file, merging it into the current state. In `full`
+   * mode an embedded `Audio` data URL is decoded into IndexedDB and all five
+   * state fields are taken from the session. In `settings` mode the current
+   * audio and `File` metadata are kept, and only play region, markers,
+   * playback speed and wait time are taken from the session.
    *
    * @param file - The session file to import.
+   * @param mode - Whether to replace the audio as well or only apply settings.
    * @returns A promise resolving to the merged state, or rejecting on failure.
    */
-  async importFromJson(file: File | null): Promise<LoopPlayerData> {
+  async importFromJson(
+    file: File | null,
+    mode: SessionImportMode = "full",
+  ): Promise<LoopPlayerData> {
     if (!file) {
       throw new Error("Keine Datei übergeben.");
     }
@@ -535,15 +542,26 @@ export class DataModel {
       throw new Error("Ungültiges Session-Datei-Format.");
     }
 
-    const audioBlob = await this._extractImportedAudio(parsed);
-    this.data = this._normalizeState(parsed, this.data);
-    if (audioBlob && !this.data.File) {
-      this.data.File = {
-        name: "",
-        type: audioBlob.type || "audio/*",
-        size: audioBlob.size,
-        lastModified: 0,
+    const imported = this._normalizeState(parsed, this.data);
+    if (mode === "settings") {
+      this.data = {
+        ...this.data,
+        PlayRegion: imported.PlayRegion,
+        Markers: imported.Markers,
+        PlaybackSpeed: imported.PlaybackSpeed,
+        WaitTime: imported.WaitTime,
       };
+    } else {
+      const audioBlob = await this._extractImportedAudio(parsed);
+      this.data = imported;
+      if (audioBlob && !this.data.File) {
+        this.data.File = {
+          name: "",
+          type: audioBlob.type || "audio/*",
+          size: audioBlob.size,
+          lastModified: 0,
+        };
+      }
     }
 
     this.saveToLocalStorage();

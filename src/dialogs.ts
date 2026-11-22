@@ -1,6 +1,6 @@
 /**
  * Accessible native `<dialog>`-based replacements for `window.prompt()` and
- * `window.alert()`. Both helpers open modal dialogs (`showModal()` provides
+ * `window.alert()`. All helpers open modal dialogs (`showModal()` provides
  * focus trapping) and resolve once the dialog is closed.
  */
 
@@ -118,6 +118,71 @@ export async function askText(
   await showDialog(dialog, input);
 
   return confirmed ? input.value : null;
+}
+
+/**
+ * A selectable option in a {@link askChoice} dialog.
+ *
+ * @typeParam T - The literal value resolved when this option is selected.
+ */
+export interface DialogChoice<T extends string> {
+  value: T;
+  label: string;
+  description: string;
+}
+
+/**
+ * Lets the user pick one of several options in a modal dialog. Each option is
+ * shown with a short description; the dialog also offers an Abbrechen button.
+ *
+ * @param message - The German prompt shown above the options.
+ * @param choices - The selectable options.
+ * @returns A promise resolving to the selected value, or `null` if cancelled.
+ */
+export async function askChoice<T extends string>(
+  message: string,
+  choices: readonly DialogChoice<T>[],
+): Promise<T | null> {
+  const result: { value: T | null } = { value: null };
+
+  const body = document.createElement("div");
+  const text = document.createElement("p");
+  text.className = "lp-dialog-message mb-0";
+  text.textContent = message;
+  body.append(text);
+
+  const hints = document.createElement("ul");
+  hints.className = "small text-muted mb-0 ps-3";
+  for (const choice of choices) {
+    const hint = document.createElement("li");
+    hint.textContent = `${choice.label}: ${choice.description}`;
+    hints.append(hint);
+  }
+  body.append(hints);
+
+  const choiceButtons = choices.map((choice) => {
+    const button = document.createElement("button");
+    button.type = "submit";
+    button.textContent = choice.label;
+    button.className = "btn btn-outline-primary";
+    button.addEventListener("click", () => {
+      result.value = choice.value;
+    });
+    return button;
+  });
+
+  const cancelButton = document.createElement("button");
+  cancelButton.type = "button";
+  cancelButton.textContent = "Abbrechen";
+  cancelButton.className = "btn btn-outline-secondary";
+
+  const form = buildDialogForm(body, [cancelButton, ...choiceButtons]);
+  const dialog = createDialog(form);
+  cancelButton.addEventListener("click", () => dialog.close());
+
+  await showDialog(dialog, cancelButton);
+
+  return result.value;
 }
 
 /**

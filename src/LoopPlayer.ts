@@ -1,11 +1,11 @@
 import type { Region } from "wavesurfer.js/dist/plugins/regions.esm.js";
 import type WaveSurfer from "wavesurfer.js";
-import { askText, showMessage } from "./dialogs";
+import { askChoice, askText, showMessage } from "./dialogs";
 import { clampSpeed, clampWaitTime, formatTime } from "./utils";
 import type { Context } from "./Context";
 import type { DataModel } from "./DataModel";
 import type { RegionsManager } from "./RegionsManager";
-import type { GuiElements } from "./types";
+import type { GuiElements, SessionImportMode } from "./types";
 
 /**
  * Options controlling which UI elements and storage {@link LoopPlayer._applySpeed} touches.
@@ -496,30 +496,47 @@ export class LoopPlayer {
   }
 
   /**
-   * Event handler for the JSON import file input. Reloads the page after a
-   * successful import.
+   * Event handler for the JSON import file input. Asks whether to replace the
+   * current audio or only apply the session settings, then reloads the page
+   * after a successful import.
    *
    * @param e - The change event from the file input.
    */
-  private _onImportJson(e: Event): void {
+  private async _onImportJson(e: Event): Promise<void> {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
 
-    this.dataModel
-      .importFromJson(file)
-      .then(() => {
-        location.reload();
-      })
-      .catch(async (err: unknown) => {
-        await showMessage(
-          "Fehler beim Importieren der JSON-Datei: " +
-            (err instanceof Error ? err.message : String(err)),
-        );
-      })
-      .finally(() => {
-        input.value = "";
-      });
+    try {
+      const mode = await askChoice<SessionImportMode>(
+        `Wie soll die Session-Datei „${file.name}“ importiert werden?`,
+        [
+          {
+            value: "full",
+            label: "Komplett importieren",
+            description:
+              "Ersetzt das aktuelle Lied und übernimmt Marker, Bereiche und Einstellungen aus der Datei.",
+          },
+          {
+            value: "settings",
+            label: "Nur Einstellungen übernehmen",
+            description:
+              "Behält das aktuelle Lied und wendet Marker, Bereiche und Einstellungen darauf an.",
+          },
+        ],
+      );
+      if (!mode) return;
+
+      await this.dataModel.importFromJson(file, mode);
+      location.reload();
+    } catch (err: unknown) {
+      await showMessage(
+        "Fehler beim Importieren der JSON-Datei: " +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    } finally {
+      input.value = "";
+    }
   }
 
   /**
