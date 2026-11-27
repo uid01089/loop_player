@@ -72,6 +72,9 @@ URLs (Vite `base: "./"`, NFR-003), all third-party CSS and icon fonts bundled vi
 imports (no CDN, OBS-09/OBS-13), a hand-written service worker and a PWA manifest.
 Deployment requires a secure context (HTTPS or localhost) for service worker and
 installability (NFR-001, FR-044; assumption 4 in `doc/requirements.md` section 7).
+GitHub Pages deploys this bundle via `.github/workflows/deploy.yml`, which builds
+`dist/` and uploads it as a Pages artifact; the Pages source must be set to
+**GitHub Actions**.
 
 ---
 
