@@ -201,8 +201,20 @@
       <p>Die Seite kann als Web-App installiert werden (z. B. über das Installieren-Symbol in der Adressleiste von Chrome/Edge oder „Zum Home-Bildschirm" auf dem Smartphone). Voraussetzung ist der Aufruf über HTTPS oder <code>localhost</code>. Nach dem ersten Laden funktioniert die App auch offline.</p>
     </section>
 
+    <section id="privacy" class="mt-5 mb-5">
+      <h2 class="h4">Datenschutz und Privatsphäre</h2>
+      <p>Die App läuft vollständig im Browser. Audiodateien, Bereiche, Marker und Einstellungen bleiben lokal im Browser gespeichert (IndexedDB und <code>localStorage</code>). Es gibt keinen Server, kein Benutzerkonto und keine Analyse- oder Tracking-Dienste.</p>
+      <ul>
+        <li>Bibliotheken, Styles und Schriften sind Teil der App und werden von dieser Seite geladen – es gibt keine externen CDNs, Fonts oder Skripte, die zur Laufzeit nachgeladen werden.</li>
+        <li>Der Service Worker speichert die App-Dateien für den Offline-Betrieb; abgefragt werden dabei nur Dateien dieser App.</li>
+        <li>Beim Import einer Session wird eingebettetes Audio aus einer <code>data:</code>-URL lokal dekodiert – ohne Netzwerkanfrage.</li>
+        <li>Externe Links (Quellcode, Komponenten) werden erst beim Anklicken geöffnet.</li>
+      </ul>
+    </section>
+
     <footer id="credits" class="border-top pt-3 mb-4 text-muted small">
       <p class="mb-2">Der Quellcode dieser App ist auf <a href="https://codeberg.org/kosc/loop_player" target="_blank" rel="noopener">codeberg.org/kosc/loop_player</a> verfügbar.</p>
+      <p class="mb-2">Diese App wurde mit Unterstützung von KI erstellt – entwickelt mit <a href="https://opencode.ai" target="_blank" rel="noopener">OpenCode</a> und verschiedenen KI-Modellen.</p>
       <h2 class="h6">Verwendete Komponenten</h2>
       <ul class="mb-0">
         <li><a href="https://wavesurfer.xyz/" target="_blank" rel="noopener">wavesurfer.js</a> 7 (inkl. Regions-Plugin), Wellenform und Audiowiedergabe – Lizenz: BSD-3-Clause</li>

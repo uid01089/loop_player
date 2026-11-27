@@ -29,7 +29,8 @@ loads no assets from a CDN.
 playback & looping, play region management, markers, playback speed, wait-time
 countdown, session export/import (optionally self-contained with audio), session file
 and unsaved-change indicators, PWA/offline
-behavior, UI/i18n (German), keyboard shortcuts, dialog-based user prompts, and
+behavior, UI/i18n (German), privacy notice, keyboard shortcuts, dialog-based
+user prompts, and
 build/type-safety/test/CI expectations.
 
 **Out of scope:** multi-track or multi-file management, audio editing/effects,
@@ -821,6 +822,25 @@ installed version.
 1. The footer names all three components, their versions and licenses, and states
    that the Bootstrap/Bootstrap Icons CSS is bundled with the app.
 
+#### FR-054 — Privacy information in the UI
+**Priority:** Should · **Trace:** `index.html` (`#privacy` section), NFR-007
+
+A German `Datenschutz und Privatsphäre` section states that the app runs entirely
+in the browser: audio, regions, markers and settings stay in browser storage
+(IndexedDB and `localStorage`), with no server, no user account and no
+analytics/tracking services. It further states that libraries, styles and fonts
+are part of the app and served from this page (no external CDNs, fonts or scripts
+loaded at runtime), that the service worker caches only this app's files for
+offline use, that embedded session audio is decoded locally from a `data:` URL
+without a network request, and that external links open only when clicked.
+
+**Acceptance criteria**
+1. The section is present in German with the heading `Datenschutz und Privatsphäre`.
+2. It mentions local browser storage, no server/account/analytics, bundled assets
+   with no external runtime loads, same-origin service-worker caching, local
+   `data:`-URL decoding, and external links opening only on click.
+3. The claims match the implementation (NFR-001/003/007, FR-036).
+
 #### FR-048 — Enlarged region handles
 **Priority:** Should · **Trace:** `public/region-handle.css:1-10`
 
@@ -969,6 +989,11 @@ value is never fetched (FR-036).
 **Acceptance criteria**
 1. No user-originated audio or state data leaves the device (no XHR/fetch calls in
    app code; the only `fetch` call decodes a local `data:` URL).
+2. No third-party fonts, stylesheets or scripts are requested at runtime; all
+   libraries and assets are bundled and served from the app origin
+   (`src/main.ts:1-2`, `vite.config.ts`).
+3. The service worker caches only same-origin app assets; external hyperlinks are
+   inert until the user clicks them.
 
 #### NFR-008 — German user-facing error feedback via dialogs
 **Priority:** Must · **Trace:** `src/LoopPlayer.ts:341-344,363-366,514-518`, `src/dialogs.ts:129-140`, `src/DataModel.ts:521-552`
@@ -1038,7 +1063,7 @@ explicitly out of scope.
 | `src/dialogs.ts` | FR-016, FR-021, FR-023, FR-037, FR-045, FR-049, FR-051, NFR-008/009 |
 | `src/types.ts` | State model types backing FR-002/003/025, `SessionImportMode` (FR-051), `STATE_CHANGE_EVENT` (FR-053), NFR-006 |
 | `src/*.test.ts` | NFR-010 (unit tests for utils, dialogs, DataModel normalization and session status) |
-| `index.html` | FR-001, FR-005, FR-010, FR-015–016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (dialog styles), FR-052/053, NFR-009 |
+| `index.html` | FR-001, FR-005, FR-010, FR-015–016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (dialog styles), FR-052–054, NFR-007 (privacy notice), NFR-009 |
 | `public/sw.js` | FR-042–043, NFR-001 |
 | `public/manifest.webmanifest` | FR-044 |
 | `public/region-handle.css` | FR-018, FR-048 |

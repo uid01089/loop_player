@@ -6,7 +6,7 @@
 | **Status** | As-is code-level design baseline — documents the implemented modules and their contracts; aligned with `doc/requirements.md` 1.0.0 and `doc/architecture.md` 1.0.0 |
 | **Version** | 1.0.0 (matches `package.json`) |
 | **Last updated** | 2026-11-27 |
-| **Related documents** | `doc/requirements.md` (input — authoritative requirements FR-001…FR-053, NFR-001…NFR-010, traceability §6, resolved findings §8); `doc/architecture.md` (companion system-level design — component view §2, layering §3, data flows §4, technology decisions §7) |
+| **Related documents** | `doc/requirements.md` (input — authoritative requirements FR-001…FR-054, NFR-001…NFR-010, traceability §6, resolved findings §8); `doc/architecture.md` (companion system-level design — component view §2, layering §3, data flows §4, technology decisions §7) |
 
 **Conventions:** `FR-nnn` functional, `NFR-nnn` non-functional, `OBS-nn` resolved
 findings (see `doc/requirements.md` section 8). Code references use `file:line` **as
@@ -1618,7 +1618,7 @@ Architecture-level decisions D1–D11 are recorded in `doc/architecture.md`
 ## 9. Requirements traceability (design element → requirements)
 
 Function-level mapping (the inverse of `doc/requirements.md` §6). Every FR-001…
-FR-053 and NFR-001…NFR-010 appears at least once; `index.html`,
+FR-054 and NFR-001…NFR-010 appears at least once; `index.html`,
 `public/sw.js`, `public/manifest.webmanifest`, `public/region-handle.css`,
 `tsconfig.json`, `vite.config.ts`, `package.json` and `.forgejo/workflows/ci.yml`
 are cited where a requirement is realized by the static shell or tooling.
@@ -1680,7 +1680,7 @@ are cited where a requirement is realized by the static shell or tooling.
 | `utils.clampSpeed` (§2.7) | FR-027 |
 | `utils.clampWaitTime` (§2.7) | FR-030, FR-031 |
 | `dialogs.askText/askChoice/showMessage` + internals (§2.8) | FR-016, FR-021, FR-023, FR-037, FR-049, FR-051, NFR-008, NFR-009 (OBS-01) |
-| `index.html` markup/styles (§2.1 element map, §6) | FR-001, FR-005, FR-008, FR-010, FR-015, FR-016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (styles), FR-045, NFR-009 |
+| `index.html` markup/styles (§2.1 element map, §6) | FR-001, FR-005, FR-008, FR-010, FR-015, FR-016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (styles), FR-045, FR-054 (`#privacy`), NFR-007/009 |
 | `public/sw.js` (§4.11) | FR-042, FR-043, NFR-001 |
 | `public/manifest.webmanifest` + HTML links (§4.11) | FR-044 |
 | `public/region-handle.css` (§6) | FR-018 AC1, FR-048 |

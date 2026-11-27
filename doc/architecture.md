@@ -56,7 +56,7 @@ waveform display (FR-008/FR-009), playback, looping & navigation (FR-010–FR-01
 play region management (FR-015–FR-020), markers (FR-021–FR-025), playback speed
 (FR-026–FR-029), wait time & countdown (FR-030–FR-034), session export/import
 (FR-035–FR-038), keyboard shortcuts (FR-039), PWA & offline support (FR-040–FR-044,
-NFR-001), German UI, help & credits (FR-045–FR-047), dialog-based prompts
+NFR-001), German UI, help, privacy notice & credits (FR-045–FR-047, FR-054), dialog-based prompts
 (FR-049), startup integrity (FR-050), and the tooling baseline (NFR-002–NFR-004,
 NFR-010).
 
@@ -310,8 +310,9 @@ no-audio guards (FR-016), the import mode choice (FR-051) and import errors
 - `index.html` — the German UI shell (`lang="de"`): file inputs, transport buttons,
   speed/wait controls, waveform container, region info, countdown span
   (`aria-live="polite"`), inline styles for dialogs and the SW update banner, the
-  `Bedienungsanleitung` section (FR-046), the third-party credits footer
-  (FR-047), manifest/icon links and the module script tag
+  `Bedienungsanleitung` section (FR-046), the `Datenschutz und Privatsphäre`
+  section (FR-054), the third-party credits footer (FR-047), manifest/icon links
+  and the module script tag
   (`index.html:1-205`).
 - `public/sw.js` — the hand-written service worker: pre-cache `loopplayer-v4`,
   delete-old-caches activation with `skipWaiting()`/`clients.claim()`, and
@@ -683,6 +684,7 @@ element(s) that realize it. (The inverse mapping, code → requirements, is in
 | FR-045 | German UI strings across `index.html`, `src/LoopPlayer.ts`, `src/RegionsManager.ts`, `src/dialogs.ts`, `src/DataModel.ts`, `src/main.ts` |
 | FR-046 | `Bedienungsanleitung` section (`index.html:166-192`) |
 | FR-047 | Credits footer with versions/licenses + bundling note (`index.html:196-203`) |
+| FR-054 | German `#privacy` section in `index.html`: local-only storage, no server/account/analytics, bundled assets without external runtime loads, same-origin service-worker caching, local `data:`-URL decoding, external links only on click (details in NFR-007) |
 | FR-048 | Enlarged region handles (`public/region-handle.css:2-10`) |
 | FR-049 | `askText`/`askChoice`/`showMessage` modal helpers + `dialog.lp-dialog` styles (`src/dialogs.ts:1-205`; `index.html:61-89`) |
 | FR-050 | `getRequiredElement` fail-fast lookup over all 17 elements (`src/main.ts:13-37`) |
