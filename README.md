@@ -1,0 +1,1 @@
+The LoopPlayer is a web-based audio player that allows you to load an audio file, visually select a region, and loop playback of that region. It features waveform visualization, adjustable playback speed, and a configurable wait time before playback starts. The interface is responsive and optimized for both desktop and mobile devices.
