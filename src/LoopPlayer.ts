@@ -5,6 +5,7 @@ import { clampSpeed, clampWaitTime, formatTime } from "./utils";
 import type { Context } from "./Context";
 import type { DataModel } from "./DataModel";
 import type { RegionsManager } from "./RegionsManager";
+import { STATE_CHANGE_EVENT } from "./types";
 import type { GuiElements, SessionImportMode } from "./types";
 
 /**
@@ -105,6 +106,10 @@ export class LoopPlayer {
     );
 
     window.addEventListener("keydown", this._onKeyDown.bind(this));
+    window.addEventListener(
+      STATE_CHANGE_EVENT,
+      this._updateSessionStatus.bind(this),
+    );
 
     // Register Wavesurfer events
     this.wavesurfer.on("timeupdate", this._onTimeUpdate.bind(this));
@@ -113,7 +118,21 @@ export class LoopPlayer {
     this.wavesurfer.on("finish", this._onFinish.bind(this));
     this.wavesurfer.on("pause", this._onPause.bind(this));
 
+    this._updateSessionStatus();
     this._loadAudioFromStorage();
+  }
+
+  /**
+   * Shows the tracked session file name and whether its content changed
+   * since the last import or export.
+   */
+  private _updateSessionStatus(): void {
+    this.guiElements.sessionFileName.textContent =
+      this.dataModel.getSessionFileName() ?? "Keine Session-Datei geladen";
+    this.guiElements.sessionStatus.classList.toggle(
+      "d-none",
+      !this.dataModel.isSessionDirty(),
+    );
   }
 
   /**
@@ -125,6 +144,7 @@ export class LoopPlayer {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     if (file) {
+      this.dataModel.cancelPendingRebaseline();
       this._loadAudioBlob(file, file.name);
 
       this.dataModel
@@ -151,8 +171,14 @@ export class LoopPlayer {
    *
    * @param blob - The audio data to decode and play.
    * @param fileName - The name shown in the loaded-file label.
+   * @param rebaselineAfterLoad - Whether to refresh the session baseline once
+   *   the startup restore normalized region and marker values.
    */
-  private _loadAudioBlob(blob: Blob, fileName: string): void {
+  private _loadAudioBlob(
+    blob: Blob,
+    fileName: string,
+    rebaselineAfterLoad = false,
+  ): void {
     const url = URL.createObjectURL(blob);
 
     const onReady = (): void => {
@@ -160,6 +186,9 @@ export class LoopPlayer {
       URL.revokeObjectURL(url);
       this.guiElements.loadedFileName.textContent =
         fileName || "Keine Datei geladen";
+      if (rebaselineAfterLoad) {
+        this.dataModel.rebaselineSession();
+      }
     };
     const onError = (error: unknown): void => {
       this.wavesurfer.un("ready", onReady);
@@ -167,6 +196,9 @@ export class LoopPlayer {
       console.warn("Fehler beim Laden der Audiodatei.", error);
       this.guiElements.loadedFileName.textContent =
         "Fehler beim Laden der Audiodatei";
+      if (rebaselineAfterLoad) {
+        this.dataModel.rebaselineSession();
+      }
     };
 
     this.wavesurfer.once("ready", onReady);
@@ -240,9 +272,14 @@ export class LoopPlayer {
     const file = await this.dataModel.getFile();
 
     if (file && file.blob) {
-      this._loadAudioBlob(file.blob, file.name || "Gespeicherte Audiodatei");
+      this._loadAudioBlob(
+        file.blob,
+        file.name || "Gespeicherte Audiodatei",
+        true,
+      );
     } else {
       this.guiElements.loadedFileName.textContent = "Keine Datei geladen";
+      this.dataModel.rebaselineSession();
     }
   }
 

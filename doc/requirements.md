@@ -5,7 +5,7 @@
 | **Document** | `doc/requirements.md` |
 | **Status** | As-is baseline — reverse-engineered from the implemented code; updated for the resolved observations OBS-01 … OBS-14 (decision by the product owner: all findings improved) |
 | **Version** | 1.0.0 (matches `package.json`) |
-| **Last updated** | 2026-10-17 |
+| **Last updated** | 2026-11-27 |
 | **Related documents** | `doc/architecture.md` (system architecture, v1.0.0) and `doc/design.md` (code-level design, v1.0.0) — both exist and are kept in sync with this document. |
 
 ---
@@ -27,7 +27,8 @@ loads no assets from a CDN.
 
 **In scope of this document:** audio file loading & persistence, waveform display,
 playback & looping, play region management, markers, playback speed, wait-time
-countdown, session export/import (optionally self-contained with audio), PWA/offline
+countdown, session export/import (optionally self-contained with audio), session file
+and unsaved-change indicators, PWA/offline
 behavior, UI/i18n (German), keyboard shortcuts, dialog-based user prompts, and
 build/type-safety/test/CI expectations.
 
@@ -56,6 +57,10 @@ backend/server storage, user accounts, and i18n beyond German.
   contain an optional top-level `Audio` key (base64 data URL) when the audio was
   stored at export time (`src/DataModel.ts:496-517`). `SessionImportMode`
   (`src/types.ts:71`) selects between a full import and applying settings only.
+  Session *tracking* metadata (file name plus a baseline snapshot of the five
+  state fields) is stored separately under the `localStorage` key
+  `loopPlayerSession` and is never part of an exported session file
+  (FR-052/FR-053).
 
 ## 3. System overview
 
@@ -646,6 +651,47 @@ German description of their effect; `Abbrechen` (or Escape) cancels without impo
 3. Cancelling the dialog performs no import and no reload.
 4. The choice dialog is native-modal, focused, styled and removed after closing.
 
+#### FR-052 — Separate indicators for the audio and session file
+**Priority:** Must · **Trace:** `index.html` (header labels), `src/main.ts` (element map), `src/LoopPlayer.ts` (`_updateSessionStatus`), `src/DataModel.ts` (`getSessionFileName`)
+
+The header shows two separate labels: `Audio:` with the loaded audio file name
+(FR-005) and `Session:` with the name of the last imported or exported session
+file. Without a tracked session file the session label reads
+`Keine Session-Datei geladen`. A successful import stores the selected file name;
+a successful export stores the download name `loop_player_session.json`. The
+metadata is persisted across reloads.
+
+**Acceptance criteria**
+1. After importing `my-session.json`, the session label shows `my-session.json`
+   after the reload.
+2. After exporting, the session label shows `loop_player_session.json`.
+3. The audio label (FR-005) remains a separate indicator and is not replaced by
+   the session label.
+
+#### FR-053 — Indicator for unsaved session changes
+**Priority:** Must · **Trace:** `src/DataModel.ts` (baseline snapshot, `isSessionDirty`, `STATE_CHANGE_EVENT`), `src/LoopPlayer.ts` (`_updateSessionStatus`), `index.html` (`sessionStatus` badge)
+
+The DataModel tracks a baseline snapshot of the five session content fields
+together with the session file name. Whenever the current content differs from
+that snapshot — e.g. after changing region, markers, playback speed, wait time
+or the loaded audio — a German badge `Ungespeicherte Änderungen` is shown next
+to the session file label. Restoring the original content clears the badge; a
+successful import or export establishes a new baseline and clears it. State
+changes are announced with the window event `loopplayer:statechange`, so the
+indicator updates without a reload. The dirty state is persisted and therefore
+survives a page reload. After an import the baseline is refreshed once when the
+audio becomes ready (region/marker values may be clamped to the loaded audio),
+so normalization alone does not raise the badge; loading a new audio file before
+that point cancels the refresh.
+
+**Acceptance criteria**
+1. With no session loaded, or right after an import/export, no badge is shown.
+2. After changing a marker, the speed, the wait time or the region, the badge is
+   shown; reverting the change hides it.
+3. After re-exporting, the badge is hidden and a later reload keeps it hidden.
+4. After changing a session and reloading without exporting, the badge is still
+   shown.
+
 ### I. Keyboard shortcuts
 
 #### FR-039 — Arrow-key shortcuts with editable-field exemption
@@ -755,8 +801,9 @@ defining regions, speed & wait time (incl. countdown restart semantics, cancel o
 wait-time change, and no wait between loops), setting/renaming/deleting markers
 (drag-to-start), session export/import incl. self-contained sessions (embedded
 audio → import without loading the audio first; no embedded audio → audio first,
-then session) and the full vs. settings-only import choice, keyboard shortcuts
-(inactive inside editable fields), and PWA installation.
+then session) and the full vs. settings-only import choice, the separate audio/
+session file indicators and the unsaved-changes badge (FR-052/FR-053), keyboard
+shortcuts (inactive inside editable fields), and PWA installation.
 
 **Acceptance criteria**
 1. The section covers each of the listed topics and matches actual behavior
@@ -982,16 +1029,16 @@ explicitly out of scope.
 
 | Code location | Implements |
 |---|---|
-| `src/main.ts` | FR-028, FR-034 (startup restore), FR-040, FR-041, FR-050, startup wiring for all FRs |
+| `src/main.ts` | FR-028, FR-034 (startup restore), FR-040, FR-041, FR-050, FR-052 (element map), startup wiring for all FRs |
 | `src/Context.ts` | FR-008 (WaveSurfer config), shared singletons for all FRs |
-| `src/LoopPlayer.ts` | FR-001, FR-004–007, FR-009–016, FR-019–021, FR-026–033, FR-035–039, FR-045, FR-051, NFR-008 |
-| `src/RegionsManager.ts` | FR-006, FR-009, FR-015–020, FR-021–025, FR-045, FR-048 |
-| `src/DataModel.ts` | FR-002–004, FR-025, FR-027, FR-030, FR-035–037, FR-045, FR-051, NFR-005/006/007 |
+| `src/LoopPlayer.ts` | FR-001, FR-004–007, FR-009–016, FR-019–021, FR-026–033, FR-035–039, FR-045, FR-051–053, NFR-008 |
+| `src/RegionsManager.ts` | FR-006, FR-009, FR-015–020, FR-021–025, FR-045, FR-048 (all state saves also drive FR-053) |
+| `src/DataModel.ts` | FR-002–004, FR-025, FR-027, FR-030, FR-035–037, FR-045, FR-051–053, NFR-005/006/007 |
 | `src/utils.ts` | FR-020 (formatTime), FR-027 (clampSpeed), FR-030/031 (clampWaitTime) |
 | `src/dialogs.ts` | FR-016, FR-021, FR-023, FR-037, FR-045, FR-049, FR-051, NFR-008/009 |
-| `src/types.ts` | State model types backing FR-002/003/025, `SessionImportMode` (FR-051), NFR-006 |
-| `src/*.test.ts` | NFR-010 (unit tests for utils, dialogs, DataModel normalization) |
-| `index.html` | FR-001, FR-005, FR-010, FR-015–016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (dialog styles), NFR-009 |
+| `src/types.ts` | State model types backing FR-002/003/025, `SessionImportMode` (FR-051), `STATE_CHANGE_EVENT` (FR-053), NFR-006 |
+| `src/*.test.ts` | NFR-010 (unit tests for utils, dialogs, DataModel normalization and session status) |
+| `index.html` | FR-001, FR-005, FR-010, FR-015–016, FR-019–021, FR-026, FR-030–031, FR-036, FR-039, FR-041 (styles), FR-044–047, FR-049 (dialog styles), FR-052/053, NFR-009 |
 | `public/sw.js` | FR-042–043, NFR-001 |
 | `public/manifest.webmanifest` | FR-044 |
 | `public/region-handle.css` | FR-018, FR-048 |

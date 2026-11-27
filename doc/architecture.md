@@ -5,7 +5,7 @@
 | **Document** | `doc/architecture.md` |
 | **Status** | As-is architecture baseline — documents the implemented system; aligned with `doc/requirements.md` 1.0.0 |
 | **Version** | 1.0.0 (matches `package.json`) |
-| **Last updated** | 2026-10-17 |
+| **Last updated** | 2026-11-27 |
 | **Related documents** | `doc/requirements.md` (input — authoritative requirements, conventions and section 6 traceability); `doc/design.md` (companion code-level design, v1.0.0 — kept in sync with this document) |
 
 **Conventions:** `FR-nnn` functional, `NFR-nnn` non-functional, `OBS-nn` resolved findings (see `doc/requirements.md` section 8). Code references use `file:line` as of 2026-10-17; re-verify after refactors.
@@ -225,8 +225,9 @@ during session export (`src/DataModel.ts:506-510`).
 
 Responsibilities:
 
-- **State & constants**: storage key `loopPlayer`, database `loopPlayerDb`
-  (version 1), store `audioFiles`, key `currentAudio`; default state
+- **State & constants**: storage key `loopPlayer`, session-tracking key
+  `loopPlayerSession`, database `loopPlayerDb` (version 1), store `audioFiles`,
+  key `currentAudio`; default state
   `{ File: null, PlayRegion: null, Markers: [], PlaybackSpeed: 1, WaitTime: 0 }`
   (`src/DataModel.ts:16-35`).
 - **Defensive normalization**: one private `_normalizeState` used by **both**
@@ -257,6 +258,18 @@ Responsibilities:
   five state fields and derives minimal metadata when needed; `settings` skips
   audio decoding and `File` replacement, applying only region/markers/speed/wait.
   Both modes save to localStorage (FR-036/FR-037/FR-051).
+- **Session tracking** (FR-052/FR-053): `loopPlayerSession` persists
+  `{ fileName, baseline, needsRebaseline }` separately from the exported session
+  format. Import (either mode) records the file name and a snapshot of the five
+  content fields; a successful export records the download name and the exported
+  snapshot. The import flag lets `LoopPlayer` refresh the baseline once after the
+  audio-ready restore normalizes values, so a fresh import starts clean.
+  `isSessionDirty()` compares the current snapshot against the baseline, so every
+  mutation that ends in `saveToLocalStorage()` automatically drives the
+  "Ungespeicherte Änderungen" badge. `saveToLocalStorage` and
+  `loadFromLocalStorage` dispatch a payload-free window event
+  `loopplayer:statechange` (`STATE_CHANGE_EVENT` in `src/types.ts`); `LoopPlayer`
+  listens and re-renders both header indicators.
 
 ### 2.7 Pure helpers and shared types — `src/utils.ts`, `src/types.ts`
 
@@ -424,7 +437,7 @@ selection (FR-006).
 
 ### 4b. Startup restore
 
-1. `main.ts` resolves all 15 required GUI elements through `getRequiredElement`; a missing element aborts startup with `Missing required GUI element: #<id>` (FR-050, `src/main.ts:13-37`).
+1. `main.ts` resolves all 17 required GUI elements through `getRequiredElement`; a missing element aborts startup with `Missing required GUI element: #<id>` (FR-050, `src/main.ts:13-37`).
 2. A `Context` is created; the DataModel is obtained and `loadFromLocalStorage()` runs (first read). The defensive normalizer maps the persisted JSON to valid values or defaults — corrupted data degrades instead of throwing (NFR-005/006, section 5).
 3. The persisted (clamped) speed and wait time are applied to the slider, number input, `N.NNx` display and wait-time input **before** the player exists, eliminating the HTML-default flash (`src/main.ts:43-49`; FR-028/FR-034, OBS-14). The HTML keeps `1.00x`/`0` only as a no-JS fallback (FR-028 AC2).
 4. `context.createLoopPlayer()` wires all GUI and WaveSurfer events and calls `_loadAudioFromStorage()` (`src/LoopPlayer.ts:238-247`), which re-reads localStorage (a second, idempotent load — see section 9) and asks `DataModel.getFile()` for the metadata + blob join; the join succeeds only if **both** stored metadata and stored blob exist (`src/DataModel.ts:360-374`).
@@ -672,8 +685,10 @@ element(s) that realize it. (The inverse mapping, code → requirements, is in
 | FR-047 | Credits footer with versions/licenses + bundling note (`index.html:196-203`) |
 | FR-048 | Enlarged region handles (`public/region-handle.css:2-10`) |
 | FR-049 | `askText`/`askChoice`/`showMessage` modal helpers + `dialog.lp-dialog` styles (`src/dialogs.ts:1-205`; `index.html:61-89`) |
-| FR-050 | `getRequiredElement` fail-fast lookup over all 15 elements (`src/main.ts:13-37`) |
+| FR-050 | `getRequiredElement` fail-fast lookup over all 17 elements (`src/main.ts:13-37`) |
 | FR-051 | Import mode choice: `askChoice` call (`src/LoopPlayer.ts:511-530`), `DialogChoice`/`SessionImportMode` (`src/dialogs.ts:124-192`; `src/types.ts:71`), settings-only branch (`src/DataModel.ts:546-553`) |
+| FR-052 | Separate `Audio:`/`Session:` header labels (`index.html`, `src/main.ts` element map), `getSessionFileName()` plus `loopPlayerSession` tracking metadata (`src/DataModel.ts`), rendered by `LoopPlayer._updateSessionStatus` |
+| FR-053 | Baseline snapshot in `src/DataModel.ts` (`_snapshotState`, `isSessionDirty`, `_saveSessionMeta`/`_loadSessionMeta`), payload-free `STATE_CHANGE_EVENT` (`src/types.ts`), `sessionStatus` badge (`index.html`, `src/LoopPlayer.ts`) |
 | NFR-001 | SW pre-cache + SWR (`public/sw.js`); IndexedDB audio (`src/DataModel.ts:239-274`); bundled CSS (`src/main.ts:1-2`); documented first-visit limitation (`index.html:190-192`) |
 | NFR-002 | ES2022 target / ES2023+DOM lib (`tsconfig.json:3-6`); browser API requirements |
 | NFR-003 | Vite config (`vite.config.ts`); npm scripts (`package.json:6-13`) |

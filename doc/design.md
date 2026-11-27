@@ -5,8 +5,8 @@
 | **Document** | `doc/design.md` |
 | **Status** | As-is code-level design baseline — documents the implemented modules and their contracts; aligned with `doc/requirements.md` 1.0.0 and `doc/architecture.md` 1.0.0 |
 | **Version** | 1.0.0 (matches `package.json`) |
-| **Last updated** | 2026-10-17 |
-| **Related documents** | `doc/requirements.md` (input — authoritative requirements FR-001…FR-050, NFR-001…NFR-010, traceability §6, resolved findings §8); `doc/architecture.md` (companion system-level design — component view §2, layering §3, data flows §4, technology decisions §7) |
+| **Last updated** | 2026-11-27 |
+| **Related documents** | `doc/requirements.md` (input — authoritative requirements FR-001…FR-053, NFR-001…NFR-010, traceability §6, resolved findings §8); `doc/architecture.md` (companion system-level design — component view §2, layering §3, data flows §4, technology decisions §7) |
 
 **Conventions:** `FR-nnn` functional, `NFR-nnn` non-functional, `OBS-nn` resolved
 findings (see `doc/requirements.md` section 8). Code references use `file:line` **as
@@ -136,7 +136,9 @@ mutable globals.
 | GuiElements key | DOM id | Element type | Used for |
 |---|---|---|---|
 | `audioFile` | `audioFile` | `HTMLInputElement` | audio file selection (FR-001) |
-| `loadedFileName` | `loadedFileName` | `HTMLSpanElement` | loaded-file label, `aria-live="polite"` (FR-005) |
+| `loadedFileName` | `loadedFileName` | `HTMLSpanElement` | loaded audio-file label, `aria-live="polite"` (FR-005) |
+| `sessionFileName` | `sessionFileName` | `HTMLSpanElement` | tracked session-file label, `aria-live="polite"` (FR-052) |
+| `sessionStatus` | `sessionStatus` | `HTMLSpanElement` | `Ungespeicherte Änderungen` badge, `role="status"` (FR-053) |
 | `playPause` | `playPause` | `HTMLButtonElement` | play/pause toggle (FR-010) |
 | `jumpToStart` | `jumpToStart` | `HTMLButtonElement` | jump-to-start (FR-014) |
 | `addRegion` | `addRegion` | `HTMLButtonElement` | create region (FR-015) |
@@ -268,6 +270,7 @@ accepted coupling, architecture §3.2 rule 7 / §9.2.1).
 | `guiElements.exportJson` | `click` | `_onExportJson` | 98-101 |
 | `guiElements.importJsonFile` | `change` | `_onImportJson` | 102-105 |
 | `window` | `keydown` | `_onKeyDown` | 107 |
+| `window` | `loopplayer:statechange` | `_updateSessionStatus` (FR-053) | DataModel-driven |
 | `wavesurfer` | `timeupdate` | `_onTimeUpdate` | 110 |
 | `wavesurfer` | `ready` | `_onAudioReady` | 111 |
 | `wavesurfer` | `play` | `_onPlay` | 112 |
@@ -529,6 +532,17 @@ playback state, including programmatic stops at track end (FR-010 AC3). The
 initial HTML state (`index.html:124-127`: icon `bi-play-circle-fill`, label
 `Play`) matches the paused-state rendering.
 
+```ts
+private _updateSessionStatus(): void
+```
+FR-052/FR-053. Registered as the listener for `STATE_CHANGE_EVENT` in `_init()`
+and also called once directly. Writes `getSessionFileName()` (or
+`Keine Session-Datei geladen`) into `sessionFileName` and toggles the Bootstrap
+`d-none` class on the `sessionStatus` badge according to `isSessionDirty()`.
+Because every state mutation ends in `saveToLocalStorage()`, which dispatches the
+event, the indicator follows region/marker/speed/wait/audio changes without an
+extra call at each mutation site.
+
 ### 2.4 `src/RegionsManager.ts` — Region & marker manager (247 lines)
 
 **Responsibility.** Owns everything that lives on the waveform as regions: the
@@ -664,6 +678,10 @@ export class DataModel {
   setWaitTime(waitTime: number): void;
   getWaitTime(): number;
   clearAllMarkers(): void;
+  getSessionFileName(): string | null;
+  isSessionDirty(): boolean;
+  rebaselineSession(): void;
+  cancelPendingRebaseline(): void;
   exportToJson(): Promise<void>;
   importFromJson(file: File | null): Promise<LoopPlayerData>;
 }
@@ -672,12 +690,16 @@ export class DataModel {
 **Constants and internal state** (`src/DataModel.ts:16-34`):
 
 ```ts
-private readonly STORAGE_KEY = "loopPlayer";   // localStorage key (FR-003)
-private readonly DB_NAME = "loopPlayerDb";     // IndexedDB database (FR-002)
+private readonly STORAGE_KEY = "loopPlayer";      // localStorage key (FR-003)
+private readonly SESSION_KEY = "loopPlayerSession"; // localStorage key (FR-052/053)
+private readonly DB_NAME = "loopPlayerDb";        // IndexedDB database (FR-002)
 private readonly DB_VERSION = 1;
-private readonly AUDIO_STORE = "audioFiles";   // object store
-private readonly AUDIO_KEY = "currentAudio";   // exactly one audio blob is retained
-private data: LoopPlayerData;                  // default: { File: null, PlayRegion: null, Markers: [], PlaybackSpeed: 1, WaitTime: 0 }
+private readonly AUDIO_STORE = "audioFiles";      // object store
+private readonly AUDIO_KEY = "currentAudio";      // exactly one audio blob is retained
+private data: LoopPlayerData;                     // default: { File: null, PlayRegion: null, Markers: [], PlaybackSpeed: 1, WaitTime: 0 }
+private sessionFileName: string | null = null;   // last imported/exported file
+private sessionBaseline: LoopPlayerData | null = null; // clean-state snapshot
+private sessionNeedsRebaseline = false;           // post-import restore pending
 ```
 
 **Storage methods.**
@@ -693,7 +715,28 @@ private data: LoopPlayerData;                  // default: { File: null, PlayReg
   `this.data = this._normalizeState(parsed, this.data)`; the whole body is
   try/catch-wrapped, so corrupted JSON logs
   `console.warn("Could not load data model from localStorage.", error)` and keeps
-  the current state (57-68).
+   the current state (57-68).
+ - `_saveSessionMeta()` / `_loadSessionMeta()` (FR-052/053): the separate key
+   `loopPlayerSession` stores `{ fileName, baseline }`. Both paths are
+   try/catch-wrapped; the baseline is passed through `_normalizeState` against a
+   fresh default state so malformed metadata cannot poison `data`.
+ - Both `saveToLocalStorage()` and `loadFromLocalStorage()` finish with
+   `_notifyStateChange()`, dispatching a window `Event(STATE_CHANGE_EVENT)`
+   (`loopplayer:statechange`). The event carries no payload; listeners read the
+   current state via `getSessionFileName()` / `isSessionDirty()`.
+
+**Session tracking (FR-052/FR-053).** `_snapshotState()` copies the five state
+fields; `isSessionDirty()` compares it to `sessionBaseline` with `JSON.stringify`
+and requires a non-null `sessionFileName`. `importFromJson` sets
+`sessionFileName = file.name` and the baseline after merging; `exportToJson`
+builds the JSON from the same snapshot it stores as the baseline, then sets the
+name to the download name. Restoring the original values makes the model clean
+again; no extra dirty bookkeeping is needed at region/marker/speed/wait
+mutation sites. Import sets `needsRebaseline`; after the post-reload audio-ready
+restore `LoopPlayer` calls `rebaselineSession()` once so clamping out-of-range
+region/marker values does not raise the badge. `cancelPendingRebaseline()`
+handles a user-selected audio file before that restore completes. Corrupt
+session metadata without a usable baseline clears the tracked file name.
 
 **Normalization contract** — `_normalizeState` and the per-field normalizers are
 specified field-by-field in §3.3.
@@ -753,9 +796,13 @@ is skipped and `File` from the session is not applied.
 **Public exports.**
 
 ```ts
+export const STATE_CHANGE_EVENT = "loopplayer:statechange"; // FR-053
+
 export interface GuiElements {          // src/types.ts:8-24
   audioFile: HTMLInputElement;
   loadedFileName: HTMLSpanElement;
+  sessionFileName: HTMLSpanElement;     // FR-052
+  sessionStatus: HTMLSpanElement;       // FR-053
   playPause: HTMLButtonElement;
   jumpToStart: HTMLButtonElement;
   addRegion: HTMLButtonElement;
@@ -1571,7 +1618,7 @@ Architecture-level decisions D1–D11 are recorded in `doc/architecture.md`
 ## 9. Requirements traceability (design element → requirements)
 
 Function-level mapping (the inverse of `doc/requirements.md` §6). Every FR-001…
-FR-050 and NFR-001…NFR-010 appears at least once; `index.html`,
+FR-053 and NFR-001…NFR-010 appears at least once; `index.html`,
 `public/sw.js`, `public/manifest.webmanifest`, `public/region-handle.css`,
 `tsconfig.json`, `vite.config.ts`, `package.json` and `.forgejo/workflows/ci.yml`
 are cited where a requirement is realized by the static shell or tooling.
@@ -1626,7 +1673,9 @@ are cited where a requirement is realized by the static shell or tooling.
 | `DataModel` region/marker/speed/wait accessors (§2.5) | state model backing FR-018, FR-024, FR-025, FR-027, FR-030 |
 | `DataModel.exportToJson` (§4.9) | FR-035, NFR-007 |
 | `DataModel.importFromJson` + `_extractImportedAudio` (§4.9) | FR-036, FR-037, FR-051, NFR-006, NFR-007 (OBS-12) |
-| `types.ts` state model + `SessionImportMode` + `isRecord` (§2.6, §3) | FR-002, FR-003, FR-025, FR-036, FR-051, NFR-006 |
+| `DataModel._snapshotState/isSessionDirty/_saveSessionMeta/_loadSessionMeta` (§2.5) | FR-052, FR-053, NFR-005/006 |
+| `LoopPlayer._updateSessionStatus` + `STATE_CHANGE_EVENT` listener (§2.3) | FR-052, FR-053 |
+| `types.ts` state model + `SessionImportMode` + `isRecord` + `STATE_CHANGE_EVENT` (§2.6, §3) | FR-002, FR-003, FR-025, FR-036, FR-051–053, NFR-006 |
 | `utils.formatTime` (§2.7) | FR-020 |
 | `utils.clampSpeed` (§2.7) | FR-027 |
 | `utils.clampWaitTime` (§2.7) | FR-030, FR-031 |

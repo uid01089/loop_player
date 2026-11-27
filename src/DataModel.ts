@@ -7,7 +7,7 @@ import type {
   SessionImportMode,
   StoredFileMeta,
 } from "./types";
-import { isRecord } from "./types";
+import { STATE_CHANGE_EVENT, isRecord } from "./types";
 
 /**
  * Holds the application state (play region, markers, playback settings) and
@@ -15,18 +15,31 @@ import { isRecord } from "./types";
  */
 export class DataModel {
   private readonly STORAGE_KEY = "loopPlayer";
+  private readonly SESSION_KEY = "loopPlayerSession";
   private readonly DB_NAME = "loopPlayerDb";
   private readonly DB_VERSION = 1;
   private readonly AUDIO_STORE = "audioFiles";
   private readonly AUDIO_KEY = "currentAudio";
 
   private data: LoopPlayerData;
+  private sessionFileName: string | null = null;
+  private sessionBaseline: LoopPlayerData | null = null;
+  private sessionNeedsRebaseline = false;
 
   /**
    * Creates an empty data model with default playback settings.
    */
   constructor() {
-    this.data = {
+    this.data = this._defaultState();
+  }
+
+  /**
+   * Creates a fresh default state.
+   *
+   * @returns The default persisted state.
+   */
+  private _defaultState(): LoopPlayerData {
+    return {
       File: null,
       PlayRegion: null,
       Markers: [],
@@ -49,6 +62,8 @@ export class DataModel {
     } catch (error) {
       console.warn("Could not save data model to localStorage.", error);
     }
+    this._saveSessionMeta();
+    this._notifyStateChange();
   }
 
   /**
@@ -66,6 +81,123 @@ export class DataModel {
     } catch (error) {
       console.warn("Could not load data model from localStorage.", error);
     }
+    this._loadSessionMeta();
+    this._notifyStateChange();
+  }
+
+  /**
+   * Persists the name of the last imported/exported session file and the
+   * state snapshot it contained.
+   */
+  private _saveSessionMeta(): void {
+    try {
+      localStorage.setItem(
+        this.SESSION_KEY,
+        JSON.stringify({
+          fileName: this.sessionFileName,
+          baseline: this.sessionBaseline,
+          needsRebaseline: this.sessionNeedsRebaseline,
+        }),
+      );
+    } catch (error) {
+      console.warn("Could not save session metadata to localStorage.", error);
+    }
+  }
+
+  /**
+   * Restores and normalizes the session metadata from localStorage.
+   */
+  private _loadSessionMeta(): void {
+    try {
+      const stored = localStorage.getItem(this.SESSION_KEY);
+      if (!stored) {
+        return;
+      }
+      const parsed: unknown = JSON.parse(stored);
+      if (!isRecord(parsed)) {
+        return;
+      }
+      this.sessionBaseline = isRecord(parsed["baseline"])
+        ? this._normalizeState(parsed["baseline"], this._defaultState())
+        : null;
+      const fileName =
+        typeof parsed["fileName"] === "string" &&
+        parsed["fileName"].trim() !== ""
+          ? parsed["fileName"]
+          : null;
+      this.sessionFileName = this.sessionBaseline !== null ? fileName : null;
+      this.sessionNeedsRebaseline = parsed["needsRebaseline"] === true;
+    } catch (error) {
+      console.warn("Could not load session metadata from localStorage.", error);
+    }
+  }
+
+  /**
+   * Notifies listeners that state relevant to the GUI has changed.
+   */
+  private _notifyStateChange(): void {
+    window.dispatchEvent(new Event(STATE_CHANGE_EVENT));
+  }
+
+  /**
+   * Creates a detached copy of the current session content.
+   *
+   * @returns A snapshot of the five persisted state fields.
+   */
+  private _snapshotState(): LoopPlayerData {
+    return {
+      File: this.data.File ? { ...this.data.File } : null,
+      PlayRegion: this.data.PlayRegion ? { ...this.data.PlayRegion } : null,
+      Markers: this.data.Markers.map((marker) => ({ ...marker })),
+      PlaybackSpeed: this.data.PlaybackSpeed,
+      WaitTime: this.data.WaitTime,
+    };
+  }
+
+  /**
+   * Gets the name of the last imported or exported session file.
+   *
+   * @returns The file name, or null if no session file is tracked.
+   */
+  getSessionFileName(): string | null {
+    return this.sessionFileName;
+  }
+
+  /**
+   * Refreshes the clean baseline once after an import, when the audio-ready
+   * restore has normalized region and marker values to the loaded duration.
+   */
+  rebaselineSession(): void {
+    if (!this.sessionNeedsRebaseline) {
+      return;
+    }
+    this.sessionBaseline = this._snapshotState();
+    this.sessionNeedsRebaseline = false;
+    this._saveSessionMeta();
+    this._notifyStateChange();
+  }
+
+  /**
+   * Cancels a pending post-import rebaseline when the user loads new audio
+   * before the imported audio became ready.
+   */
+  cancelPendingRebaseline(): void {
+    this.sessionNeedsRebaseline = false;
+    this._saveSessionMeta();
+  }
+
+  /**
+   * Checks whether the current state differs from the tracked session file.
+   *
+   * @returns True if a session is tracked and its content changed.
+   */
+  isSessionDirty(): boolean {
+    return (
+      this.sessionFileName !== null &&
+      this.sessionBaseline !== null &&
+      JSON.stringify(this._snapshotState()) !==
+        JSON.stringify(this.sessionBaseline)
+    );
   }
 
   /**
@@ -492,10 +624,12 @@ export class DataModel {
   /**
    * Exports the current state as a downloadable JSON session file. If an
    * audio blob is stored, it is embedded as a base64 data URL under the
-   * top-level `Audio` key so the session is self-contained.
+   * top-level `Audio` key so the session is self-contained. A successful
+   * export becomes the new clean session baseline.
    */
   async exportToJson(): Promise<void> {
-    const session: LoopPlayerData & { Audio?: string } = { ...this.data };
+    const snapshot = this._snapshotState();
+    const session: LoopPlayerData & { Audio?: string } = snapshot;
     const audioBlob = await this._getAudioBlob();
     if (audioBlob) {
       session.Audio = await this._blobToDataUrl(audioBlob);
@@ -509,6 +643,11 @@ export class DataModel {
     a.download = "loop_player_session.json";
     a.click();
     URL.revokeObjectURL(url);
+
+    this.sessionFileName = a.download;
+    this.sessionBaseline = snapshot;
+    this.sessionNeedsRebaseline = false;
+    this.saveToLocalStorage();
   }
 
   /**
@@ -516,7 +655,9 @@ export class DataModel {
    * mode an embedded `Audio` data URL is decoded into IndexedDB and all five
    * state fields are taken from the session. In `settings` mode the current
    * audio and `File` metadata are kept, and only play region, markers,
-   * playback speed and wait time are taken from the session.
+   * playback speed and wait time are taken from the session. The imported
+   * file becomes the tracked session and the new clean baseline. The baseline
+   * is refreshed once after the audio-ready restore normalizes values.
    *
    * @param file - The session file to import.
    * @param mode - Whether to replace the audio as well or only apply settings.
@@ -554,7 +695,7 @@ export class DataModel {
     } else {
       const audioBlob = await this._extractImportedAudio(parsed);
       this.data = imported;
-      if (audioBlob && !this.data.File) {
+      if (audioBlob && !("File" in parsed)) {
         this.data.File = {
           name: "",
           type: audioBlob.type || "audio/*",
@@ -564,6 +705,9 @@ export class DataModel {
       }
     }
 
+    this.sessionFileName = file.name;
+    this.sessionBaseline = this._snapshotState();
+    this.sessionNeedsRebaseline = true;
     this.saveToLocalStorage();
     return this.data;
   }

@@ -3,11 +3,18 @@
  */
 
 /**
+ * Event dispatched whenever persisted application state changes.
+ */
+export const STATE_CHANGE_EVENT = "loopplayer:statechange";
+
+/**
  * References to all DOM elements the player interacts with.
  */
 export interface GuiElements {
   audioFile: HTMLInputElement;
   loadedFileName: HTMLSpanElement;
+  sessionFileName: HTMLSpanElement;
+  sessionStatus: HTMLSpanElement;
   playPause: HTMLButtonElement;
   jumpToStart: HTMLButtonElement;
   addRegion: HTMLButtonElement;

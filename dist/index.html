@@ -104,21 +104,28 @@
       box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.3);
     }
   </style>
-  <script type="module" crossorigin src="./assets/index-D94O9ulN.js"></script>
+  <script type="module" crossorigin src="./assets/index-Drngu157.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-BDYusITZ.css">
 </head>
 <body>
   <div class="container-fluid px-2 px-md-5">
     <h1 class="mt-3 mb-4 text-center">LoopPlayer</h1>
-    <div class="mb-3 d-flex flex-column flex-md-row align-items-center gap-3">
-      <input type="file" id="audioFile" accept="audio/*,.m4a,.mp3,.wav" class="file-pill text-primary" aria-label="Audiodatei auswählen">
-      <span id="loadedFileName" class="text-muted small" aria-live="polite">Keine Datei geladen</span>
-      <input type="file" id="importJsonFile" accept=".json" class="file-pill file-pill-secondary text-secondary" aria-label="Session-Datei (.json) auswählen">
-      <span class="text-muted small">Session-Datei (.json)</span>
-      <button id="exportJson" class="btn btn-outline-secondary rounded-pill px-3 d-flex align-items-center gap-2">
-        <i class="bi bi-download"></i>
-        <span>Exportieren</span>
-      </button>
+    <div class="mb-3 d-flex flex-column flex-md-row align-items-md-center gap-3">
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <input type="file" id="audioFile" accept="audio/*,.m4a,.mp3,.wav" class="file-pill text-primary" aria-label="Audiodatei auswählen">
+        <span class="text-muted small">Audio:</span>
+        <span id="loadedFileName" class="text-muted small" aria-live="polite">Keine Datei geladen</span>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <input type="file" id="importJsonFile" accept=".json" class="file-pill file-pill-secondary text-secondary" aria-label="Session-Datei (.json) auswählen">
+        <span class="text-muted small">Session:</span>
+        <span id="sessionFileName" class="text-muted small" aria-live="polite">Keine Session-Datei geladen</span>
+        <span id="sessionStatus" class="badge text-bg-warning d-none" role="status" title="Änderungen erneut exportieren, sonst gehen sie verloren.">Ungespeicherte Änderungen</span>
+        <button id="exportJson" class="btn btn-outline-secondary rounded-pill px-3 d-flex align-items-center gap-2">
+          <i class="bi bi-download"></i>
+          <span>Exportieren</span>
+        </button>
+      </div>
     </div>
     <div id="waveform" class="mb-3"></div>
     <div id="controls" class="mb-3 row g-2 align-items-center">
@@ -174,7 +181,9 @@
       <h3 class="h6 mt-3">Marker setzen und löschen</h3>
       <p>Mit „Marker setzen" wird an der aktuellen Abspielposition ein Marker eingefügt. Zum Umbenennen einen Marker doppelklicken. Zum Löschen den Marker mit der Maus nach links an den Anfang der Wellenform schieben.</p>
       <h3 class="h6 mt-3">Einstellungen exportieren und laden</h3>
+      <p>Oben werden die geladene Audiodatei und die zuletzt importierte bzw. exportierte Session-Datei getrennt voneinander angezeigt.</p>
       <p>Mit „Exportieren" werden Bereiche, Marker und Einstellungen als Session-Datei (.json) gespeichert. War eine Audiodatei geladen, wird sie mit in die Session-Datei eingebettet.</p>
+      <p>Nach dem Laden einer Session zeigt der Hinweis „Ungespeicherte Änderungen" an, dass sich der Zustand seitdem verändert hat – zum Beispiel durch eine andere Audiodatei, andere Bereiche, Marker, Geschwindigkeit oder Wartezeit. Durch erneutes „Exportieren" werden die Änderungen in einer Session-Datei gesichert und der Hinweis verschwindet.</p>
       <p>Zum Wiederherstellen die Session-Datei über das zweite Dateifeld („Session-Datei (.json)") auswählen. Danach erscheint ein Dialog mit zwei Möglichkeiten:</p>
       <ul>
         <li>„Komplett importieren": Ersetzt das aktuelle Lied durch die eingebettete Audiodatei der Session (falls vorhanden) und übernimmt Bereiche, Marker und Einstellungen aus der Datei.</li>

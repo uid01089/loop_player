@@ -265,6 +265,34 @@ describe("DataModel.importFromJson", () => {
     vi.unstubAllGlobals();
   });
 
+  it("derives file metadata for an audio-only session imported over an existing file", async () => {
+    seedStorage(validPersistedState);
+    dataModel.loadFromLocalStorage();
+    const audioBlob = new Blob(["Hall Hallo"], { type: "audio/mpeg" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ blob: async () => audioBlob })),
+    );
+    vi.spyOn(
+      dataModel as unknown as {
+        _putAudioBlob: (blob: Blob) => Promise<void>;
+      },
+      "_putAudioBlob",
+    ).mockResolvedValue(undefined);
+
+    const imported = await dataModel.importFromJson(
+      sessionFile({ Audio: "data:audio/mpeg;base64,SGFsbG8=" }),
+    );
+
+    expect(imported.File).toEqual({
+      name: "",
+      type: "audio/mpeg",
+      size: audioBlob.size,
+      lastModified: 0,
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("derives file metadata when an audio-only session has none", async () => {
     const audioBlob = new Blob(["Hall Hallo"], { type: "audio/mpeg" });
     vi.stubGlobal(
@@ -368,5 +396,157 @@ describe("DataModel.importFromJson", () => {
       ...validPersistedState,
       PlaybackSpeed: 0.75,
     });
+  });
+});
+
+describe("DataModel session status", () => {
+  let dataModel: DataModel;
+
+  beforeEach(() => {
+    localStorage.clear();
+    dataModel = new DataModel();
+  });
+
+  it("is clean and unnamed before any session was loaded", () => {
+    expect(dataModel.getSessionFileName()).toBeNull();
+    expect(dataModel.isSessionDirty()).toBe(false);
+  });
+
+  it("tracks the imported file name and starts clean", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+
+    expect(dataModel.getSessionFileName()).toBe("session.json");
+    expect(dataModel.isSessionDirty()).toBe(false);
+  });
+
+  it("reports changes to region, markers, speed and wait time", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+
+    dataModel.setPlayRegion(1, 2);
+    dataModel.saveToLocalStorage();
+    expect(dataModel.isSessionDirty()).toBe(true);
+
+    dataModel.deletePlayRegion();
+    dataModel.setMarkers([]);
+    dataModel.setPlaybackSpeed(0.75);
+    dataModel.setWaitTime(9);
+    dataModel.saveToLocalStorage();
+    expect(dataModel.isSessionDirty()).toBe(true);
+  });
+
+  it("becomes clean again when the session content is restored", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+
+    dataModel.setPlaybackSpeed(1.75);
+    dataModel.saveToLocalStorage();
+    expect(dataModel.isSessionDirty()).toBe(true);
+
+    dataModel.setPlaybackSpeed(validPersistedState.PlaybackSpeed);
+    dataModel.saveToLocalStorage();
+
+    expect(dataModel.isSessionDirty()).toBe(false);
+  });
+
+  it("restores the tracked session and dirty state after reload", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+    dataModel.setWaitTime(7);
+    dataModel.saveToLocalStorage();
+
+    const reloaded = new DataModel();
+    reloaded.loadFromLocalStorage();
+
+    expect(reloaded.getSessionFileName()).toBe("session.json");
+    expect(reloaded.isSessionDirty()).toBe(true);
+  });
+
+  it("rebaselines once after the post-import restore normalization", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+    dataModel.setMarkers([{ Time: 99, Label: "Normalisiert" }]);
+    dataModel.saveToLocalStorage();
+    expect(dataModel.isSessionDirty()).toBe(true);
+
+    dataModel.rebaselineSession();
+    expect(dataModel.isSessionDirty()).toBe(false);
+
+    const reloaded = new DataModel();
+    reloaded.loadFromLocalStorage();
+    expect(reloaded.isSessionDirty()).toBe(false);
+    reloaded.setPlaybackSpeed(1.9);
+    reloaded.saveToLocalStorage();
+    expect(reloaded.isSessionDirty()).toBe(true);
+  });
+
+  it("keeps a pending change dirty when the rebaseline is cancelled", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+    dataModel.setMarkers([{ Time: 99, Label: "Normalisiert" }]);
+    dataModel.saveToLocalStorage();
+    dataModel.cancelPendingRebaseline();
+
+    const reloaded = new DataModel();
+    reloaded.loadFromLocalStorage();
+
+    expect(reloaded.isSessionDirty()).toBe(true);
+  });
+
+  it("drops a tracked session whose baseline is corrupt", () => {
+    localStorage.setItem(
+      "loopPlayerSession",
+      JSON.stringify({ fileName: "x.json", baseline: 42 }),
+    );
+
+    dataModel.loadFromLocalStorage();
+
+    expect(dataModel.getSessionFileName()).toBeNull();
+    expect(dataModel.isSessionDirty()).toBe(false);
+  });
+
+  it("clears the dirty state after a successful export", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+    dataModel.setMarkers([]);
+    dataModel.saveToLocalStorage();
+    expect(dataModel.isSessionDirty()).toBe(true);
+
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:session");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      () => undefined,
+    );
+    vi.spyOn(
+      dataModel as unknown as {
+        _getAudioBlob: () => Promise<Blob | null>;
+      },
+      "_getAudioBlob",
+    ).mockResolvedValue(null);
+
+    await dataModel.exportToJson();
+
+    expect(dataModel.getSessionFileName()).toBe("loop_player_session.json");
+    expect(dataModel.isSessionDirty()).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it("uses the exported snapshot as the baseline when state changes during export", async () => {
+    await dataModel.importFromJson(sessionFile(validPersistedState));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:session");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      () => undefined,
+    );
+    vi.spyOn(
+      dataModel as unknown as {
+        _getAudioBlob: () => Promise<Blob | null>;
+      },
+      "_getAudioBlob",
+    ).mockImplementation(async () => {
+      dataModel.setPlaybackSpeed(1.75);
+      dataModel.saveToLocalStorage();
+      return null;
+    });
+
+    await dataModel.exportToJson();
+
+    expect(dataModel.getPlaybackSpeed()).toBe(1.75);
+    expect(dataModel.isSessionDirty()).toBe(true);
+    vi.restoreAllMocks();
   });
 });

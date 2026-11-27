@@ -21,6 +21,8 @@ function getRequiredElement<T extends HTMLElement>(id: string): T {
 const guiElements: GuiElements = {
   audioFile: getRequiredElement<HTMLInputElement>("audioFile"),
   loadedFileName: getRequiredElement<HTMLSpanElement>("loadedFileName"),
+  sessionFileName: getRequiredElement<HTMLSpanElement>("sessionFileName"),
+  sessionStatus: getRequiredElement<HTMLSpanElement>("sessionStatus"),
   playPause: getRequiredElement<HTMLButtonElement>("playPause"),
   jumpToStart: getRequiredElement<HTMLButtonElement>("jumpToStart"),
   addRegion: getRequiredElement<HTMLButtonElement>("addRegion"),
